@@ -12,3 +12,6 @@ test('1 natural falla y no aplica daño',()=>{assert.equal(attackRoll(20,1,8,2,(
 test('absorción de PG temporales y límite inferior',()=>{const ch={hp:10,tempHp:3};assert.equal(damageCharacter(ch,5),3);assert.deepEqual(ch,{hp:8,tempHp:0});damageCharacter(ch,99);assert.equal(ch.hp,0)});
 test('oráculo reproduce extremos',()=>{assert.match(oracle(()=>1).text,/No/);assert.match(oracle(()=>6).text,/Sí/)});
 test('prompt incluye estado y no inventar dados',()=>{const c=freshCampaign();c.encounter=newEncounter();c.memory='Un rey';const p=makePrompt(c,'Abrir puerta');assert.match(p,/Un rey/);assert.match(p,/Abrir puerta/);assert.match(p,/No controles al jugador ni inventes resultados/)});
+
+import {readFileSync} from 'node:fs';
+test('Android UI exposes real model controls and blocks remote scripts',()=>{const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');const app=readFileSync(new URL('./app.mjs',import.meta.url),'utf8');assert.match(html,/Content-Security-Policy/);for(const id of ['send','install','removeai']){assert.ok(html.includes('id="'+id+'"'));assert.ok(app.includes("$('"+id+"').hidden=!window.AndroidGame"));}});
