@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mod,proficiency,roll,randomDie} from './engine.mjs';
+test('modificadores positivos y negativos',()=>{assert.equal(mod(18),4);assert.equal(mod(9),-1);assert.equal(mod(1),-5)});
+test('competencia niveles 1 a 20',()=>{assert.deepEqual([1,5,9,13,17,20].map(proficiency),[2,3,4,5,6,6])});
+test('tirada múltiple',()=>{assert.equal(roll({sides:6,count:3,bonus:2},()=>4).total,14)});
+test('ventaja y desventaja',()=>{for(const [mode,total] of [['adv',17],['dis',6]]){let i=0;assert.equal(roll({mode,bonus:2},()=>[4,15][i++]).total,total)}});
+test('rechaza combinaciones inválidas',()=>{assert.throws(()=>roll({sides:6,mode:'adv'}));assert.throws(()=>roll({count:0}));assert.throws(()=>roll({bonus:1.5}))});
+test('dados reales dentro de rango',()=>{for(const s of [4,6,8,10,12,20,100])for(let i=0;i<100;i++){const n=randomDie(s);assert.ok(n>=1&&n<=s)}});
+import {checkAbility,damageCharacter,attackRoll,newEncounter,oracle,makePrompt,freshCampaign} from './engine.mjs';
+test('prueba de habilidad CD y competencia',()=>{assert.equal(checkAbility(16,5,true,15,()=>9).success,true);assert.equal(checkAbility(16,5,false,15,()=>9).success,false)});
+test('crítico duplica dados, no modificador',()=>{let i=0;const r=attackRoll(3,99,8,2,()=>[20,4,5][i++]);assert.equal(r.total,11);assert.equal(r.critical,true)});
+test('1 natural falla y no aplica daño',()=>{assert.equal(attackRoll(20,1,8,2,()=>1).hit,false)});
+test('absorción de PG temporales y límite inferior',()=>{const ch={hp:10,tempHp:3};assert.equal(damageCharacter(ch,5),3);assert.deepEqual(ch,{hp:8,tempHp:0});damageCharacter(ch,99);assert.equal(ch.hp,0)});
+test('oráculo reproduce extremos',()=>{assert.match(oracle(()=>1).text,/No/);assert.match(oracle(()=>6).text,/Sí/)});
+test('prompt incluye estado y no inventar dados',()=>{const c=freshCampaign();c.encounter=newEncounter();c.memory='Un rey';const p=makePrompt(c,'Abrir puerta');assert.match(p,/Un rey/);assert.match(p,/Abrir puerta/);assert.match(p,/No controles al jugador ni inventes resultados/)});

@@ -44,4 +44,5 @@ Se sustituyó Flutter por una interfaz compartida HTML/CSS/JS, un host Go para W
 - Qwen2.5-1.5B-Instruct-GGUF: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/main/qwen2.5-1.5b-instruct-q4_k_m.gguf (consulta las condiciones del modelo original; no se redistribuyen pesos en este paquete).
 - El modelo y el runtime no se incluyen en el EXE; los pesos se descargan con consentimiento.
 
-Estado del repositorio: migración Android prioritaria en curso. Consultar Actions para el estado real de compilación.
+## Repositorio Android primero
+Esta importación contiene la interfaz compartida recuperada de la demo y el host Android. Windows permanece en el ZIP V0.2; no se compila en este workflow. Consultar Actions para el estado de compilación real.

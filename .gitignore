@@ -1,0 +1,9 @@
+.gradle/
+**/build/
+**/.cxx/
+local.properties
+*.gguf
+*.part
+*.apk
+*.exe
+campaigns.json
