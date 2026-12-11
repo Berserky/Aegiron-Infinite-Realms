@@ -1,4 +1,4 @@
-# AEGIRON — Infinite Realms · 0.2 Awakening
+# AEGIRON — Infinite Realms · Android 0.3.2
 
 Prototipo personal, autónomo por dispositivo, en español. No es aún el juego completo ni una implementación integral de D&D 5e.
 
@@ -46,3 +46,6 @@ Se sustituyó Flutter por una interfaz compartida HTML/CSS/JS, un host Go para W
 
 ## Repositorio Android primero
 Esta importación contiene la interfaz compartida recuperada de la demo y el host Android. Windows permanece en el ZIP V0.2; no se compila en este workflow. Consultar Actions para el estado de compilación real.
+
+## Política de coste cero (vigente desde 0.3.2)
+No se contratarán servicios de pago ni se harán solicitudes API facturables. Se retira el servidor de imágenes de la rama activa. La narración local y el modelo descargable siguen disponibles. Las ilustraciones se generan manualmente en el ChatGPT habitual del jugador y se importan como PNG/JPG/WEBP; las solicitudes se copian al portapapeles bajo acción expresa y se abre ChatGPT, sin envío automático ni acceso a su sesión. Se incluye alternativa manual de narración con solicitud y respuesta pegada, ligada al turno y a la campaña. La compilación utiliza el cupo gratuito disponible de GitHub Actions: si se agota, no comprar minutos. Los builds son de depuración; exportar partidas antes de cualquier reinstalación. Las secciones históricas anteriores describen el prototipo 0.2, no el estado de la versión actual.
