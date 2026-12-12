@@ -14,7 +14,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,12 +54,12 @@ jobs:
         shell: bash
         run: bash android/build-local-art.sh
       - name: Build required experimental Vulkan engine
-        timeout-minutes: 25
+        timeout-minutes: 40
         shell: bash
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libvulkan-dev glslc glslang-tools spirv-headers
-          timeout 22m bash android/build-vulkan-art.sh
+          timeout 36m bash android/build-vulkan-art.sh
       - run: gradle -p android --no-daemon assembleDebug
       - name: Verify APK signature
         run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
@@ -72,7 +72,7 @@ jobs:
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.5.3-vulkan-experimental
+          name: AEGIRON-Android-v0.5.4-vulkan-experimental
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt

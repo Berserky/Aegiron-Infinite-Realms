@@ -34,7 +34,15 @@ cmake -S "$src" -B "$build" -G Ninja \
  -DVulkan_GLSLC_EXECUTABLE="$glslc" -DVulkan_GLSLANG_VALIDATOR_EXECUTABLE="$glslang" \
  -DSPIRV-Headers_DIR="$spirv_dir" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$headers" \
  -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH
-grep -Fx 'GGML_VULKAN:BOOL=ON' "$build/CMakeCache.txt"
+# SD_VULKAN is the upstream option; GGML_VULKAN may be a normal variable
+# or a cache entry of a different type. Verify the actual generated build graph.
+echo "Vulkan configuration cache:"
+grep -E '^(SD_VULKAN|GGML_VULKAN):' "$build/CMakeCache.txt" || true
+grep -E '^SD_VULKAN:[^=]+=(ON|TRUE|1)$' "$build/CMakeCache.txt" || { echo 'SD_VULKAN is not enabled'; exit 1; }
+ninja -C "$build" -t targets all > "$build/aegiron-targets.txt"
+grep -E 'ggml-vulkan[^:]*:' "$build/aegiron-targets.txt" > "$build/aegiron-vulkan-targets.txt" || { echo 'Vulkan target missing from Ninja build graph'; exit 1; }
+head -n 8 "$build/aegiron-vulkan-targets.txt"
+echo 'PASS: Vulkan option and generated target verified'
 cmake --build "$build" --target sd-cli --parallel 2
 binary="$build/bin/sd-cli"
 readelf="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -42,7 +50,13 @@ test -s "$binary"
 "$readelf" -h "$binary" | grep -E 'AArch64'
 "$readelf" -l "$binary" | grep '/system/bin/linker64'
 "$readelf" -d "$binary" > "$build/aegiron-vulkan-deps.txt"
-grep -F 'libvulkan.so' "$build/aegiron-vulkan-deps.txt"
+# Prove that the actual linked binary contains the Vulkan backend, not just
+# a Vulkan-enabled CMake option. Accept static/dynamic loader implementation.
+"$readelf" -Ws "$binary" > "$build/aegiron-vulkan-symbols.txt"
+grep -E 'ggml_backend_vk_(reg|init|device_count|buffer_type)' "$build/aegiron-vulkan-symbols.txt" > "$build/aegiron-vulkan-backend.txt" || { echo 'Vulkan backend symbols missing from sd-cli'; exit 1; }
+head -n 8 "$build/aegiron-vulkan-backend.txt"
+grep -F 'libvulkan.so' "$build/aegiron-vulkan-deps.txt" || echo 'Vulkan loader is not a direct dependency; backend symbols verified'
+echo 'PASS: ARM64 executable contains Vulkan backend'
 if grep NEEDED "$build/aegiron-vulkan-deps.txt" | grep -E 'lib(ggml|stable-diffusion|c\+\+_shared)'; then exit 1; fi
 dest="$root/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$dest"
