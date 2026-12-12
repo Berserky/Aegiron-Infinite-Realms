@@ -16,3 +16,10 @@ FetchContent_Declare(llama GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.
 FetchContent_MakeAvailable(llama)
 add_library(aegiron_jni SHARED bridge.cpp)
 target_link_libraries(aegiron_jni PRIVATE llama android log)
+
+# Debug-signed APKs still need optimized inference kernels.
+foreach(t aegiron_jni llama ggml-cpu ggml-base ggml)
+ if(TARGET ${t})
+  target_compile_options(${t} PRIVATE -O3)
+ endif()
+endforeach()
