@@ -30,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
-        run: node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --test windows/web/tests.mjs
+        run: bash -n android/build-local-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --test windows/web/tests.mjs
       - name: Install only required Android SDK packages
         shell: bash
         run: |
@@ -58,7 +58,7 @@ jobs:
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.4.0-experimental
+          name: AEGIRON-Android-v0.4.1-experimental
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt

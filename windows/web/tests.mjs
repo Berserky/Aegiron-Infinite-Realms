@@ -31,3 +31,5 @@ test('manual story handoff binds opening and rejects stale turns',()=>{const d=d
 
 test('instant opening is deterministic and bound to campaign',()=>{const d=draft();d.name='Aster';const c=buildCampaign(d,()=>2);assert.equal(instantOpening(c),instantOpening(c));assert.ok(instantOpening(c).includes(c.origin.hook));assert.ok(instantOpening(c).includes('Aster'));});
 test('local SDXL prompt is distinct from ChatGPT handoff',()=>{const d=draft();d.name='Aster';d.appearance='Cabello blanco';const c=buildCampaign(d,()=>2);assert.match(localImagePrompt(c,'portrait'),/Cabello blanco/);assert.match(localImagePrompt(c,'scene','Castillo'),/Castillo/);assert.doesNotMatch(localImagePrompt(c,'portrait'),/SVG/);});
+
+test('Android minimum API matches SDXL native compilation target',()=>{const gradle=readFileSync(new URL('../../android/app/build.gradle',import.meta.url),'utf8'),script=readFileSync(new URL('../../android/build-local-art.sh',import.meta.url),'utf8');assert.match(gradle,/minSdk 28\b/);assert.match(script,/ANDROID_PLATFORM=android-28\b/);assert.match(script,/posix_spawn_file_actions_init/);assert.match(script,/ffmpeg_process\.cpp\.o/);});
