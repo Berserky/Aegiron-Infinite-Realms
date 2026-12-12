@@ -72,7 +72,7 @@ jobs:
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.5.2-vulkan-experimental
+          name: AEGIRON-Android-v0.5.3-vulkan-experimental
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt
