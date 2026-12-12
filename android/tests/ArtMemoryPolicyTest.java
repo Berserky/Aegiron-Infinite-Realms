@@ -6,6 +6,10 @@ public class ArtMemoryPolicyTest {
  check(ArtMemoryPolicy.auxiliaryBudget(25*g)==10*g,"10 GB maximum");
  check(ArtMemoryPolicy.auxiliaryBudget(6*g)==5*g,"protect 1 GB free");
  check(ArtMemoryPolicy.auxiliaryBudget(g/2)==0,"never negative");
+ check(ArtMemoryPolicy.diskFirstBudget(25*g)==23*g,"disk-first flexible quota reserves 2 GB");
+ check(ArtMemoryPolicy.diskFirstBudget(g)==0,"disk-first reserve");
+ check(ArtMemoryPolicy.gpuBudgetGiB(3437)==1.25,"reported device RAM conservative GPU budget");
+ check(ArtMemoryPolicy.diskHostBudgetGiB(3437)==1.5,"reported device RAM bounded host budget");
  check(ArtMemoryPolicy.useDisk("extended",6000,"Q8"),"explicit disk mode");
  check(ArtMemoryPolicy.useDisk("adaptive",3200,"Q8"),"adaptive low RAM");
  check(!ArtMemoryPolicy.useDisk("performance",3200,"Q8"),"explicit performance");

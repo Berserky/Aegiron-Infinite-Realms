@@ -10,6 +10,7 @@ public class ArtFeedbackTest{
  check(ArtFeedback.step("1/12",12,5)==5,"monotonic step");
  check(ArtFeedback.stage("encode_prompt completed",2)==2,"monotonic stage");
  check(ArtFeedback.failure("",137).contains("Android"),"killed process");
+ check(ArtFeedback.failure("[E] ggml: ggml_vulkan: device lost on Vulkan0\n[E] vk::Queue::submit: ErrorDeviceLost",1).startsWith("Vulkan perdió"),"actual Vulkan regression");
  check(ArtFeedback.clean("\u001b[31merror\u001b[0m").equals("error"),"ANSI stripped");
  }
 }
