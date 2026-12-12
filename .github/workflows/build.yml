@@ -34,8 +34,9 @@ jobs:
       - name: Validate native memory policy on JVM
         run: |
           mkdir -p /tmp/aegiron-memory-test
-          javac -d /tmp/aegiron-memory-test android/app/src/main/java/com/aegiron/realms/ArtMemoryPolicy.java android/tests/ArtMemoryPolicyTest.java
+          javac -d /tmp/aegiron-memory-test android/app/src/main/java/com/aegiron/realms/ArtMemoryPolicy.java android/app/src/main/java/com/aegiron/realms/ArtFeedback.java android/tests/ArtMemoryPolicyTest.java android/tests/ArtFeedbackTest.java
           java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtMemoryPolicyTest
+          java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtFeedbackTest
       - name: Install only required Android SDK packages
         shell: bash
         run: |
@@ -63,7 +64,7 @@ jobs:
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.4.2-experimental
+          name: AEGIRON-Android-v0.4.3-experimental
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt

@@ -9,3 +9,14 @@ progress{display:block;width:100%;margin:20px 0;height:16px;accent-color:var(--g
 .handoff{padding:16px;margin:16px 0;border:1px solid #776343;border-radius:14px;background:#111823}.handoff h3{margin-top:0}.handoff .actions button{flex:1;min-width:130px}.handoff textarea[readonly]{color:var(--muted);font-size:13px;user-select:text}.handoff textarea{width:100%;overflow-wrap:anywhere}.handoff label{margin-top:10px}
 
 #liveNarration{white-space:pre-wrap;overflow-wrap:anywhere;min-height:60px;margin:12px 0}#localartpanel .actions{align-items:center}#artdevice{font-variant-numeric:tabular-nums}
+
+/* Artisan: short player-facing messages; diagnostic output is explicitly expandable. */
+.art-progress{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center;margin:16px 0;padding:16px;border-radius:14px;background:radial-gradient(ellipse at top left,#2c2635,#121a27 72%);border:1px solid #6e5a42;min-width:0;overflow:hidden}
+.art-emblem{display:grid;place-items:center;width:44px;height:44px;border:1px solid #a98a5b;border-radius:50%;font-size:26px;color:#e3c68e;background:#211d29}
+.art-progress[data-state="working"] .art-emblem{animation:artpulse 2s ease-in-out infinite}
+@keyframes artpulse{50%{opacity:.55;box-shadow:0 0 14px #ba915c66}}
+@media(prefers-reduced-motion:reduce){.art-progress[data-state="working"] .art-emblem{animation:none}}
+.art-progress-text{min-width:0}.art-progress-text h3{font:18px Georgia,serif;margin:4px 0;color:#f4dfba;overflow-wrap:anywhere;line-height:1.35}.art-progress-text p{margin:5px 0;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.art-progress[data-state="error"]{border-color:#945b58}.art-progress[data-state="error"] .art-emblem{color:#e1a59e;border-color:#945b58}.art-progress[data-state="success"]{border-color:#548970}
+.art-progress progress,.art-stages{grid-column:1/-1;width:100%;margin:0}.art-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;font-size:10px;text-align:center;color:#9298a2}.art-stages[hidden]{display:none}.art-stages span{border-top:2px solid #464451;padding-top:5px}.art-stages span[data-active="true"]{color:#e3c68e;border-color:#c4a06a}
+.art-diagnostics{border:1px solid #464451;padding:10px;border-radius:9px;margin:12px 0;font-size:12px;min-width:0}.art-diagnostics summary{cursor:pointer;color:#c4c7d0}.art-diagnostics pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:11px/1.4 monospace;background:#0b1018;padding:10px;border-radius:6px;color:#b8bdc8;user-select:text}.art-diagnostics p{overflow-wrap:anywhere}#imagestatus{font-size:13px;line-height:1.4;overflow-wrap:anywhere;max-width:100%;margin:6px 0}

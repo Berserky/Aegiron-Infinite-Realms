@@ -9,8 +9,12 @@ public class ArtMemoryPolicyTest {
  check(ArtMemoryPolicy.useDisk("extended",6000,"Q8"),"explicit disk mode");
  check(ArtMemoryPolicy.useDisk("adaptive",3200,"Q8"),"adaptive low RAM");
  check(!ArtMemoryPolicy.useDisk("performance",3200,"Q8"),"explicit performance");
- check(ArtMemoryPolicy.weightBudgetGiB(3000)==1,"low RAM weight budget");
- check(ArtMemoryPolicy.weightBudgetGiB(5000)==2,"high RAM weight budget");
+ check(ArtMemoryPolicy.weightBudgetGiB(2300)==1.5,"low RAM segmented budget");
+ check(ArtMemoryPolicy.weightBudgetGiB(3500)==2.0,"medium RAM segmented budget");
+ check(ArtMemoryPolicy.weightBudgetGiB(4096)==3.0,"budget accommodates reported UNet");
+ check(ArtMemoryPolicy.weightBytes(ArtMemoryPolicy.weightBudgetGiB(4096))>=3051822112L,"regression: screenshot UNet request fits 3 GiB");
+ check(ArtMemoryPolicy.weightBudgetGiB(5000)==3.5,"high RAM weight budget");
+ check(!ArtMemoryPolicy.allowPrefetch(4000)&&ArtMemoryPolicy.allowPrefetch(5600),"prefetch only with headroom");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",true)==2300,"extended threshold");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",false)==4500,"performance threshold");
  check(ArtMemoryPolicy.stopForDisk(10*g+1,10*g,20*g),"workspace cap");
