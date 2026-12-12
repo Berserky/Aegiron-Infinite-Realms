@@ -14,7 +14,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,17 +44,21 @@ jobs:
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
           "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Build offline SDXL engine for ARM64 (CPU)
+        shell: bash
+        run: bash android/build-local-art.sh
       - run: gradle -p android --no-daemon assembleDebug
       - name: Verify APK signature
         run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
       - name: Verify packaged native library and assets
         run: |
           unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
+          unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
           for f in index.html app.mjs engine.mjs creator.mjs style.css; do unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx "assets/$f"; done
           sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.3.2
+          name: AEGIRON-Android-v0.4.0-experimental
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt
