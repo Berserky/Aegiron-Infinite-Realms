@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency:
   group: aegiron-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   android:
     runs-on: ubuntu-24.04
@@ -30,13 +30,36 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
-        run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --test windows/web/tests.mjs
+        run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
       - name: Validate native memory policy on JVM
         run: |
           mkdir -p /tmp/aegiron-memory-test
           javac -d /tmp/aegiron-memory-test android/app/src/main/java/com/aegiron/realms/ArtMemoryPolicy.java android/app/src/main/java/com/aegiron/realms/ArtFeedback.java android/tests/ArtMemoryPolicyTest.java android/tests/ArtFeedbackTest.java
           java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtMemoryPolicyTest
           java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtFeedbackTest
+      - name: Require permanent signing configuration before native build
+        env:
+          KEY_B64: ${{ secrets.AEGIRON_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.AEGIRON_KEYSTORE_PASSWORD }}
+          CERT_PIN: ${{ secrets.AEGIRON_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEY_B64" || -z "$KEY_PASS" || -z "$CERT_PIN" ]]; then
+            echo "::error::Permanent signing is not configured. Run android/setup-signing.ps1 once; no APK will be published."
+            exit 1
+          fi
+          if [[ ! "$CERT_PIN" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo "::error::Invalid signing certificate fingerprint"; exit 1
+          fi
+          umask 077
+          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/aegiron-signing.p12"
+          keytool -exportcert -alias aegiron -keystore "$RUNNER_TEMP/aegiron-signing.p12" -storetype PKCS12 -storepass:env KEY_PASS -file "$RUNNER_TEMP/aegiron-signing.der" >/dev/null
+          actual="$(sha256sum "$RUNNER_TEMP/aegiron-signing.der" | cut -d' ' -f1)"
+          if [[ "$actual" != "$(printf '%s' "$CERT_PIN" | tr '[:upper:]' '[:lower:]')" ]]; then
+            echo "::error::Signing key certificate does not match the pinned fingerprint"; exit 1
+          fi
+          echo 'PASS: permanent signing certificate verified'
       - name: Install only required Android SDK packages
         shell: bash
         run: |
@@ -60,21 +83,39 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libvulkan-dev glslc glslang-tools spirv-headers
           timeout 36m bash android/build-vulkan-art.sh
-      - run: gradle -p android --no-daemon assembleDebug
-      - name: Verify APK signature
-        run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk'
+      - run: gradle -p android --no-daemon assembleRelease
+      - name: Sign and verify the single release APK
+        env:
+          KEY_PASS: ${{ secrets.AEGIRON_KEYSTORE_PASSWORD }}
+          CERT_PIN: ${{ secrets.AEGIRON_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p "$RUNNER_TEMP/aegiron-dist"
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aegiron-aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/aegiron-signing.p12" --ks-key-alias aegiron --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" "$RUNNER_TEMP/aegiron-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" > "$RUNNER_TEMP/aegiron-cert.txt"
+          actual="$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/aegiron-cert.txt")"
+          if [[ "$actual" != "$(printf '%s' "$CERT_PIN" | tr '[:upper:]' '[:lower:]')" ]]; then
+            echo "::error::APK signing certificate mismatch"; exit 1
+          fi
+          echo 'PASS: release APK signature matches pinned certificate'
       - name: Verify packaged native library and assets
         run: |
-          unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
-          unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
-          unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libaegiron_sd_vk.so'
-          for f in index.html app.mjs engine.mjs creator.mjs play.mjs style.css; do unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx "assets/$f"; done
-          sha256sum android/app/build/outputs/apk/debug/app-debug.apk > android/app/build/outputs/apk/debug/SHA256.txt
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd_vk.so'
+          for f in index.html app.mjs engine.mjs creator.mjs play.mjs style.css; do unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" | grep -Fx "assets/$f"; done
+          sha256sum "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.6.apk" > "$RUNNER_TEMP/aegiron-dist/SHA256.txt"
+      - name: Remove private signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aegiron-signing.p12" "$RUNNER_TEMP/aegiron-signing.der"
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.5.5-disk-first-experimental
+          name: AEGIRON-Android-v0.5.6-stable-signature
           path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/debug/SHA256.txt
+            ${{ runner.temp }}/aegiron-dist/AEGIRON-v0.5.6.apk
+            ${{ runner.temp }}/aegiron-dist/SHA256.txt
           if-no-files-found: error
           retention-days: 14
