@@ -31,6 +31,19 @@ jobs:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
         run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/rebirth.mjs && node --check windows/web/chronicle.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
+      - name: Mobile browser QA (mock native bridge)
+        timeout-minutes: 5
+        run: |
+          npm install --prefix "$RUNNER_TEMP/aegiron-ui" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/aegiron-ui/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$RUNNER_TEMP/aegiron-ui/node_modules" QA_SCREEN_DIR="$RUNNER_TEMP/aegiron-visual" node windows/web/ui-smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AEGIRON-0.7.0-visual-QA
+          path: ${{ runner.temp }}/aegiron-visual/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Validate native memory policy on JVM
         run: |
           mkdir -p /tmp/aegiron-memory-test
