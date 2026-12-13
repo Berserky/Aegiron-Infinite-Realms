@@ -3,6 +3,9 @@ public class ArtMemoryPolicyTest {
  private static void check(boolean condition,String name){if(!condition)throw new AssertionError(name);System.out.println("PASS: "+name);}
  public static void main(String[] args){
  long g=ArtMemoryPolicy.GB;
+ check(ArtMemoryPolicy.weightBytes(ArtMemoryPolicy.liteHostBudgetGiB(2745))>=1334677792L,"regression: LITE UNet at 2745 MiB");
+ check(ArtMemoryPolicy.liteHostBudgetGiB(2745)==1.5,"LITE weight floor");
+ check(ArtMemoryPolicy.liteHostBudgetGiB(3584)==1.75,"LITE high margin");
  check(ArtMemoryPolicy.auxiliaryBudget(25*g)==10*g,"10 GB maximum");
  check(ArtMemoryPolicy.auxiliaryBudget(6*g)==5*g,"protect 1 GB free");
  check(ArtMemoryPolicy.auxiliaryBudget(g/2)==0,"never negative");
@@ -20,7 +23,7 @@ public class ArtMemoryPolicyTest {
  check(ArtMemoryPolicy.weightBudgetGiB(5000)==3.5,"high RAM weight budget");
  check(!ArtMemoryPolicy.allowPrefetch(4000)&&ArtMemoryPolicy.allowPrefetch(5600),"prefetch only with headroom");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",true)==2300,"extended threshold");
- check(ArtMemoryPolicy.minimumRamMiB("LITE",true)==2000,"mobile preflight threshold");
+ check(ArtMemoryPolicy.minimumRamMiB("LITE",true)==2400,"mobile preflight threshold");
  check(!ArtMemoryPolicy.stalled(239999,true)&&ArtMemoryPolicy.stalled(240000,true),"GPU inactivity deadline");
  check(!ArtMemoryPolicy.stalled(599999,false)&&ArtMemoryPolicy.stalled(600000,false),"CPU inactivity deadline");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",false)==4500,"performance threshold");
