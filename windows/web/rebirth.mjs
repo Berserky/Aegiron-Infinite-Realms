@@ -1,5 +1,6 @@
 // Instant, deterministic RPG layer; no model or network required.
 import {award,startCheck,startBattle} from './play.mjs';
+import {memoryContext} from './chronicle.mjs';
 const sites={
  haven:{name:'Refugio del Umbral',atmosphere:'Faroles ámbar iluminan un refugio de piedra. Una exploradora vigila la salida.',links:['wood','ruin'],npc:'Mara, la exploradora'},
  wood:{name:'Bosque de Ceniza',atmosphere:'La niebla se enreda entre troncos negros. Huellas recientes cruzan el sendero.',links:['haven','ruin'],npc:'un guardabosques'},
@@ -21,6 +22,6 @@ export function instantTurn(c,action){const r=worldState(c),s=sites[r.site],a=fo
  return 'El entorno reacciona a tu presencia, pero no hay un resultado de reglas para esa acción. '+s.atmosphere+' Puedes explorar, conversar o elegir otra acción.';
 }
 export function instantOutcome(c,follow){const r=worldState(c);if(r.guardian&&c.battle?.id===r.guardian&&c.battle.phase==='ended'&&c.battle.hp===0&&c.character.hp>0){r.cleared=true;return 'El guardián se desmorona. La cámara del sello queda accesible.';}return String(follow).replace(/Narra[^.]*\.?/gi,'').replace(/no pidas otra tirada\.?/gi,'').trim().slice(0,400)||'Las consecuencias de tu tirada quedan registradas.';}
-export function enrichmentPrompt(c,action,result){const s=scene(c);return JSON.stringify({mundo:String(c.world||'').slice(0,180),heroe:String(c.character.name||'').slice(0,60),clase:c.character.className,lugar:s.name,mision:s.goal,accion:String(action).slice(0,450),resultado:String(result).slice(0,500),reciente:c.journal.slice(-5).map(x=>(String(x.text)+' '+String(x.atmosphere||'')).slice(0,180))});}
+export function enrichmentPrompt(c,action,result){const s=scene(c);return JSON.stringify({mundo:String(c.world||'').slice(0,180),heroe:String(c.character.name||'').slice(0,60),clase:c.character.className,lugar:s.name,mision:s.goal,accion:String(action).slice(0,450),resultado:String(result).slice(0,500),memoria:memoryContext(c,action,2200),reciente:c.journal.slice(-5).map(x=>(String(x.text)+' '+String(x.atmosphere||'')).slice(0,180))});}
 
-export function freeformContext(c,action,resolved,base){const s=scene(c),recent=c.journal.slice(-8).map(x=>(x.role==='player'?'Jugador: ':'DM: ')+String(x.text||'').slice(0,140)+(x.atmosphere?' '+String(x.atmosphere).slice(0,80):'')).join('\n');return (String(base).slice(0,1700)+'\nLocalización estructurada: '+s.name+'; misión: '+s.goal+'\nMemoria adicional: '+String(c.memory||'').slice(0,280)+'\nHechos: '+String(c.facts||'').slice(0,180)+'\nReciente (no repitas):\n'+recent).slice(0,3900);}
+export function freeformContext(c,action,resolved,base){const s=scene(c),recent=c.journal.slice(-8).map(x=>(x.role==='player'?'Jugador: ':'DM: ')+String(x.text||'').slice(0,140)+(x.atmosphere?' '+String(x.atmosphere).slice(0,80):'')).join('\n');return (String(base).slice(0,1700)+'\nLocalización del capítulo estructurado (no reemplaza los hechos de narrativa libre): '+s.name+'; misión: '+s.goal+'\nReciente (no repitas):\n'+recent+'\n'+memoryContext(c,action,3000)).slice(0,7600);}
