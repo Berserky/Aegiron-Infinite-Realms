@@ -30,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
-        run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
+        run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/rebirth.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
       - name: Validate native memory policy on JVM
         run: |
           mkdir -p /tmp/aegiron-memory-test
@@ -94,8 +94,8 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p "$RUNNER_TEMP/aegiron-dist"
           "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aegiron-aligned.apk"
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/aegiron-signing.p12" --ks-key-alias aegiron --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" "$RUNNER_TEMP/aegiron-aligned.apk"
-          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" > "$RUNNER_TEMP/aegiron-cert.txt"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/aegiron-signing.p12" --ks-key-alias aegiron --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --out "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" "$RUNNER_TEMP/aegiron-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" > "$RUNNER_TEMP/aegiron-cert.txt"
           actual="$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/aegiron-cert.txt")"
           if [[ "$actual" != "$(printf '%s' "$CERT_PIN" | tr '[:upper:]' '[:lower:]')" ]]; then
             echo "::error::APK signing certificate mismatch"; exit 1
@@ -103,19 +103,19 @@ jobs:
           echo 'PASS: release APK signature matches pinned certificate'
       - name: Verify packaged native library and assets
         run: |
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd_vk.so'
-          for f in index.html app.mjs engine.mjs creator.mjs play.mjs style.css; do unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" | grep -Fx "assets/$f"; done
-          sha256sum "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.5.8.apk" > "$RUNNER_TEMP/aegiron-dist/SHA256.txt"
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
+          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd_vk.so'
+          for f in index.html app.mjs engine.mjs creator.mjs play.mjs rebirth.mjs style.css; do unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" | grep -Fx "assets/$f"; done
+          sha256sum "$RUNNER_TEMP/aegiron-dist/AEGIRON-v0.6.0.apk" > "$RUNNER_TEMP/aegiron-dist/SHA256.txt"
       - name: Remove private signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/aegiron-signing.p12" "$RUNNER_TEMP/aegiron-signing.der"
       - uses: actions/upload-artifact@v4
         with:
-          name: AEGIRON-Android-v0.5.8-hybrid-image
+          name: AEGIRON-Android-v0.6.0-rebirth
           path: |
-            ${{ runner.temp }}/aegiron-dist/AEGIRON-v0.5.8.apk
+            ${{ runner.temp }}/aegiron-dist/AEGIRON-v0.6.0.apk
             ${{ runner.temp }}/aegiron-dist/SHA256.txt
           if-no-files-found: error
           retention-days: 14
