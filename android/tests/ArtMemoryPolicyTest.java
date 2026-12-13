@@ -20,6 +20,9 @@ public class ArtMemoryPolicyTest {
  check(ArtMemoryPolicy.weightBudgetGiB(5000)==3.5,"high RAM weight budget");
  check(!ArtMemoryPolicy.allowPrefetch(4000)&&ArtMemoryPolicy.allowPrefetch(5600),"prefetch only with headroom");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",true)==2300,"extended threshold");
+ check(ArtMemoryPolicy.minimumRamMiB("LITE",true)==2000,"mobile preflight threshold");
+ check(!ArtMemoryPolicy.stalled(239999,true)&&ArtMemoryPolicy.stalled(240000,true),"GPU inactivity deadline");
+ check(!ArtMemoryPolicy.stalled(599999,false)&&ArtMemoryPolicy.stalled(600000,false),"CPU inactivity deadline");
  check(ArtMemoryPolicy.minimumRamMiB("Q8",false)==4500,"performance threshold");
  check(ArtMemoryPolicy.stopForDisk(10*g+1,10*g,20*g),"workspace cap");
  check(ArtMemoryPolicy.stopForDisk(0,10*g,g-1),"free-space reserve");

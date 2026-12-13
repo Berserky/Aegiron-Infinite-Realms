@@ -17,6 +17,7 @@ final class ModelVault {
   Spec(String n,String r,String h,String m,long e,long x){name=n;relative=r;hash=h;marker=m;expected=e;max=x;}
  }
  private static final Spec[] SPECS={
+  new Spec("aegiron-sd15-lite.gguf","art/LITE.gguf","c2f6e92f9d08d69cc673a1003528ac8199274b3c0eaec88d5fbefe5af67bd42b","art/LITE.verified",1750000000L,2000000000L),
   new Spec("aegiron-qwen.gguf","model.gguf","6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",null,1120000000L,2000000000L),
   new Spec("aegiron-sdxl-q8.gguf","art/Q8.gguf","c25a143954d00f6eed6235cbe0f26d2a4e68c9f3452bef33bc6ffa3b3073856b","art/Q8.verified",4180000000L,5000000000L),
   new Spec("aegiron-sdxl-q4.gguf","art/Q4.gguf","1f64d77cbd8aee3ee1a0ae6e58ea64ba39308721150f38cfaa5ee57e9d4fd106","art/Q4.verified",2710000000L,5000000000L)
