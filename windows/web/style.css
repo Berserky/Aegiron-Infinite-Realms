@@ -87,3 +87,5 @@ body[data-light=true] .rpg-dialog,body[data-light=true] .sheet-tile,body[data-li
 #realmoptions .intent-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#realmoptions .intent-category{display:flex;align-items:center;gap:8px;justify-content:center;min-height:46px;background:var(--surface);border:1px solid var(--frame);color:var(--text)}#realmoptions .intent-category span{color:var(--gold);font-size:19px}#startintro,#nextchapter{width:100%;margin:8px 0}#realmoptions>small{margin:6px 0;color:var(--gold)}
 
 #roleplayevidence{margin:10px 0;padding:10px;border:1px solid var(--frame);border-radius:10px;background:var(--surface)}#roleplayevidence small{display:block;overflow-wrap:anywhere;margin:4px 0}#realmoptions button small{display:block;font-size:10px;white-space:normal}#evidencequick{width:100%;margin:6px 0}
+
+.formation-roster{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0}.formation-roster button{white-space:normal;text-align:left;min-height:44px}.formation-roster button[aria-pressed=true]{border-color:var(--accent);box-shadow:var(--glow)}.formation-roster button:disabled{opacity:.65}
