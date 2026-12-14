@@ -47,3 +47,5 @@ main,header,.campaignbar,nav{max-width:780px}.campaignbar{padding-block:8px}.cam
 #civilcontent .society-row,#civilinventory .society-row{display:flex;flex-direction:column;gap:4px}#civilcontent button,#civilinventory button{align-self:flex-start;max-width:100%;white-space:normal}
 
 #intelligencecontent .society-row{display:flex;flex-direction:column;gap:4px}#intelligencecontent button{align-self:flex-start;max-width:100%;white-space:normal}#intelligencecontent p{overflow-wrap:anywhere}
+
+.legend-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.legend-actions button{flex:1 1 130px;min-width:0;white-space:normal}#legendcontent .society-row{display:flex;flex-direction:column;gap:4px}#legendcontent button{max-width:100%;white-space:normal;align-self:flex-start}#legendcontent p{overflow-wrap:anywhere}

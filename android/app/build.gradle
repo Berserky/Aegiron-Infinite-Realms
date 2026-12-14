@@ -6,14 +6,14 @@ android {
   applicationId 'com.aegiron.realms'
   minSdk 28
   targetSdk 34
-  versionCode 30
-  versionName '0.13.0'
+  versionCode 31
+  versionName '0.14.0'
  }
  sourceSets { main { assets.srcDirs = ["$buildDir/generated/cloudAssets"]; jniLibs.srcDirs = [] } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 tasks.register('syncCloudAssets', Sync) {
- from('../../windows/web') { include 'index.html','style.css','app.mjs','engine.mjs','creator.mjs','play.mjs','chronicle.mjs','living.mjs','social.mjs','society.mjs','civilization.mjs','intelligence.mjs' }
+ from('../../windows/web') { include 'index.html','style.css','app.mjs','engine.mjs','creator.mjs','play.mjs','chronicle.mjs','living.mjs','social.mjs','society.mjs','civilization.mjs','intelligence.mjs','legends.mjs' }
  into layout.buildDirectory.dir('generated/cloudAssets')
 }
 tasks.named('preBuild').configure { dependsOn 'syncCloudAssets' }

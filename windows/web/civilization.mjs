@@ -1,3 +1,4 @@
+import {legendAC} from './legends.mjs';
 // Living Civilizations: bounded deterministic simulation, no network or wall-clock dependency.
 import {mod} from './engine.mjs';
 const arr=v=>Array.isArray(v)?v:[];
@@ -17,7 +18,13 @@ export const catalog={
  sword:{name:'Espada de acero',price:18,stock:2,kind:'weapon',sides:8,ability:'STR',attack:1},
  bow:{name:'Arco reforzado',price:20,stock:2,kind:'weapon',sides:8,ability:'DEX',attack:1},
  armor:{name:'Cota reforzada',price:24,stock:1,kind:'armor',ac:2},
- shield:{name:'Escudo de roble',price:12,stock:2,kind:'shield',ac:1}
+ shield:{name:'Escudo de roble',price:12,stock:2,kind:'shield',ac:1},
+ ration:{name:'Ración',price:3,stock:5,kind:'consumable',rarity:'Común'},
+ ironblade:{name:'Espada del herrero',price:30,stock:0,kind:'weapon',sides:8,ability:'STR',attack:2,rarity:'Raro'},
+ runeshield:{name:'Escudo rúnico',price:35,stock:0,kind:'shield',ac:2,rarity:'Raro'},
+ moonblade:{name:'Hoja de luna',price:60,stock:0,kind:'weapon',sides:10,ability:'DEX',attack:2,rarity:'Épico'},
+ wardenarmor:{name:'Coraza del guardián',price:60,stock:0,kind:'armor',ac:3,rarity:'Épico'},
+ sunblade:{name:'Hoja del alba',price:100,stock:0,kind:'weapon',sides:12,ability:'STR',attack:3,rarity:'Legendario'}
 };
 const keys=Object.keys(catalog),itemId=v=>keys.find(k=>norm(catalog[k].name)===norm(v));
 const pair=(a,b)=>[a,b].sort().join('|');
@@ -46,9 +53,9 @@ export function exploreRoutes(g){const s=civilization(g),here=get(g,g.current),s
  if(kind==='settlement'&&g.npcs.length<=248){g.npcs.push({id:'merchant-'+id,name:'Mercader de '+name,description:'Comerciante adulto de suministros',location:id,relationship:'Desconocido'},{id:'guard-'+id,name:'Guardia de '+name,description:'Guardia adulto del asentamiento',location:id,relationship:'Desconocido'});}
  return p;}
 function prices(g,key){const s=civilization(g),x=currentSite(g),r=s.realms.find(a=>a.id===x.realm);const n=g.npcs.find(a=>a.location===g.current&&a.profile?.role==='merchant'&&a.profile.hp>0);const market=r.wealth<35?1.2:r.wealth>75?.9:1,trust=n?.bond?.trust||0;const buy=Math.max(1,Math.ceil(catalog[key].price*market*(trust>=40?.85:trust<0?1.15:1)));return {buy,sell:Math.max(1,Math.floor(catalog[key].price*.4))};}
-export function marketView(g){const s=civilization(g),x=currentSite(g);if(!x||x.kind!=='settlement'||!occupied(g,g.current))return [];return keys.map(k=>({id:k,...catalog[k],...prices(g,k),stock:x.stock[k],owned:s.items[k]||0}));}
+export function marketView(g){const s=civilization(g),x=currentSite(g);if(!x||x.kind!=='settlement'||!occupied(g,g.current))return [];return keys.filter(k=>catalog[k].stock>0||(s.items[k]||0)>0).map(k=>({id:k,...catalog[k],...prices(g,k),stock:x.stock[k],owned:s.items[k]||0}));}
 export function equipmentView(c){const g=c.living,s=g&&civilization(g);return {items:keys.filter(k=>(s?.items[k]||0)>0).map(k=>({id:k,...catalog[k],quantity:s.items[k],equipped:Object.values(s.equipped).includes(k)})),weapon:s?.equipped.weapon?catalog[s.equipped.weapon]:null,armor:s?.equipped.armor?catalog[s.equipped.armor]:null,shield:s?.equipped.shield?catalog[s.equipped.shield]:null};}
-export function effectiveAC(c){const e=equipmentView(c);return Math.min(30,c.character.ac+(e.armor?.ac||0)+(e.shield?.ac||0));}
+export function effectiveAC(c){const e=equipmentView(c);return Math.min(30,c.character.ac+(e.armor?.ac||0)+(e.shield?.ac||0)+legendAC(c));}
 export function equippedWeapon(c){const w=equipmentView(c).weapon;if(!w)return null;return w;}
 export function civilVictory(c){const g=c.living;if(!g||!c.battle?.npcId||c.battle.hp!==0)return;const s=civilization(g),x=s.sites.find(x=>x.guardian===c.battle.npcId);if(x)x.cleared=true;const a=s.antagonists.find(x=>x.npc===c.battle.npcId);if(a&&a.state!=='defeated'){a.state='defeated';event(s,g.society?.clock||0,x?.realm||'realm-0',home(g,a.npc)?.name+' fue derrotado.');}}
 export function resolveCivilCheck(c,p,success){const g=c.living;if(!g||p.skill!=='Investigación'||!success)return '';const s=civilization(g),x=currentSite(g),here=get(g,g.current);if(x.kind!=='dungeon'||x.treasure||!x.cleared&&x.guardian||norm(p.action)!==norm('Registro '+here.name))return '';x.treasure=true;x.quest='active';c.character.gold+=6;return 'Encuentras una reliquia histórica y 6 PO. Regresa a un asentamiento para decidir su destino.';}
