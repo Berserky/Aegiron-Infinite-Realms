@@ -43,3 +43,5 @@ main,header,.campaignbar,nav{max-width:780px}.campaignbar{padding-block:8px}.cam
 .social-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.social-stat{padding:8px;background:#111d27;border:1px solid #5b5140;border-radius:8px;min-width:0}.social-stat small,.social-stat strong{display:block}.social-stat progress{width:100%;height:6px;accent-color:#c4a46b}.social-stat progress[data-axis=fear]{accent-color:#b66f69}.social-card{margin:10px 0}.social-status{display:inline-block;color:#e2c18a}.social-card details{margin:8px 0}.social-card details p{overflow-wrap:anywhere}
 
 .society-block{margin:10px 0}.society-row{padding:10px 0;border-top:1px solid #554936}.society-row strong,.society-row small{display:block}.society-row p{overflow-wrap:anywhere}.society-block button,.social-card button{margin:4px 4px 0 0;max-width:100%;white-space:normal}
+
+#civilcontent .society-row,#civilinventory .society-row{display:flex;flex-direction:column;gap:4px}#civilcontent button,#civilinventory button{align-self:flex-start;max-width:100%;white-space:normal}
