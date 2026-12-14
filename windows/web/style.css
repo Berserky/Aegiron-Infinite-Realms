@@ -89,3 +89,17 @@ body[data-light=true] .rpg-dialog,body[data-light=true] .sheet-tile,body[data-li
 #roleplayevidence{margin:10px 0;padding:10px;border:1px solid var(--frame);border-radius:10px;background:var(--surface)}#roleplayevidence small{display:block;overflow-wrap:anywhere;margin:4px 0}#realmoptions button small{display:block;font-size:10px;white-space:normal}#evidencequick{width:100%;margin:6px 0}
 
 .formation-roster{display:grid;grid-template-columns:1fr;gap:6px;margin:8px 0}.formation-roster button{white-space:normal;text-align:left;min-height:44px}.formation-roster button[aria-pressed=true]{border-color:var(--accent);box-shadow:var(--glow)}.formation-roster button:disabled{opacity:.65}
+
+/* Tactical board: compact on narrow screens, no canvas or external assets. */
+.tactical-panel{display:grid;gap:8px;margin:10px 0;padding:10px;border:1px solid var(--accent);border-radius:12px;min-width:0}
+.tactical-panel p{margin:0;font-size:.8rem;overflow-wrap:anywhere}
+.tactical-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;max-width:390px;width:100%;margin:auto}
+.tactical-grid .tactical-cell{padding:0;min-width:0;min-height:34px;aspect-ratio:1;border:1px solid #71857766;background:#71857714;border-radius:6px;color:inherit;font-size:clamp(.65rem,2.6vw,.9rem);line-height:1}
+.tactical-grid .tactical-cell[data-kind=hero]{background:#236e4c;color:#fff;opacity:1}
+.tactical-grid .tactical-cell[data-kind=enemy]{background:#7d353b;color:#fff}
+.tactical-grid .tactical-cell[data-kind=cover]{background:#74602e;color:#fff}
+.tactical-grid .tactical-cell[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:-2px}
+.tactical-grid .tactical-cell:disabled:not([data-kind=hero]){opacity:.55}
+.tactical-command{display:flex;gap:6px;align-items:center;min-width:0}
+.tactical-command input{width:0;flex:1;min-width:0;font-size:16px}
+.tactical-command button{flex-shrink:0;min-height:44px}
