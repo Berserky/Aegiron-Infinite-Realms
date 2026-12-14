@@ -58,3 +58,48 @@ export function directedIntent(c,action){const g=c.living,t=norm(action);if(!g||
  for(const [re,skill] of patterns)if(re.test(t)){if(['Persuasión','Engaño','Intimidación','Perspicacia'].includes(skill)&&!n)return null;return {kind:'check',skill,dc:15,...(n?{target:n.name}:{})};}return null;}
 export function quickGroups(c){const g=c.living;if(!g)return [];const here=get(g,g.current),present=g.npcs.filter(n=>n.location===g.current&&n.profile?.hp>0&&!fixedEnemy(g,n)).slice(0,8),groups=[{id:'talk',label:'Hablar',icon:'◈',options:present.map(n=>({kind:'person',label:n.name,target:n.id}))},{id:'investigate',label:'Investigar',icon:'⌕',options:[{kind:'skill',label:'Buscar pistas',skill:'Investigación',dc:15,action:'Investigo el entorno en busca de pistas'},{kind:'skill',label:'Observar y escuchar',skill:'Percepción',dc:15,action:'Observo el entorno'},{kind:'skill',label:'Buscar huellas',skill:'Supervivencia',dc:15,action:'Rastreo huellas'},...(proofAvailable(c)?[{kind:'skill',label:'Confirmar pruebas del conflicto',skill:'Investigación',dc:15,action:proofAction}]:[])]},{id:'travel',label:'Viajar',icon:'➜',options:arr(here?.links).map(k=>({kind:'travel',label:get(g,k)?.name||k,destination:k,action:'Viajo a '+get(g,k)?.name}))},{id:'act',label:'Actuar',icon:'⚔',options:[{kind:'skill',label:'Moverme sigilosamente',skill:'Sigilo',dc:15,action:'Me escondo y avanzo con sigilo'},{kind:'action',label:'Explorar nuevos caminos',action:'Exploro nuevos caminos'},{kind:'action',label:'Esperar',action:'Espero un turno'},{kind:'action',label:'Descanso corto',action:'Descanso corto'}]}];return groups.filter(x=>x.options.length);}
 export function talkOptions(g,id){const n=npc(g,id);if(!n||n.location!==g.current||!n.profile?.hp||fixedEnemy(g,n))return [];return [{kind:'action',label:'Conversar',action:'Hablo con '+n.name},{kind:'action',label:'Preguntar por rumores',action:'Pregunto a '+n.name+' por rumores'},{kind:'skill',label:'Persuadir para obtener información',skill:'Persuasión',dc:15,action:'Intento persuadir a '+n.name+' para que comparta información útil',target:n.name},{kind:'skill',label:'Engañar para ocultar mis intenciones',skill:'Engaño',dc:15,action:'Intento engañar a '+n.name+' sobre mis intenciones',target:n.name},{kind:'skill',label:'Intimidar para obtener respuestas',skill:'Intimidación',dc:15,action:'Intento intimidar a '+n.name+' para obtener respuestas',target:n.name},{kind:'skill',label:'Leer intenciones',skill:'Perspicacia',dc:15,action:'Analizo sus intenciones de '+n.name,target:n.name}];}
+
+// The model writes creative content; the engine owns structural constraints.
+// Accept old strict blueprints, or compile the compact content-only contract.
+// Never fabricate missing story text or commit a partially decoded response.
+export function compileBlueprint(raw,existing=null){
+ let x=raw;
+ if(typeof x==='string'){
+  const v=x.trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
+  try{x=JSON.parse(v);}catch{throw Error('La respuesta de la IA no contiene JSON completo.');}
+ }
+ if(x?.blueprint&&typeof x.blueprint==='object')x=x.blueprint;
+ try{return blueprint(x,existing);}catch{}
+ if(!x||typeof x!=='object'||Array.isArray(x))throw Error('La IA no devolvió una campaña estructurada.');
+ if(!Array.isArray(x.places)||x.places.length!==4)throw Error('La IA debe describir cuatro lugares.');
+ if(!Array.isArray(x.people)||x.people.length!==4)throw Error('La IA debe describir cuatro personajes.');
+ const need=(v,n,label)=>{const q=clean(v,n);if(!q)throw Error('Falta '+label+' en la campaña generada.');return q;};
+ const data={title:need(x.title,90,'el título'),realm:need(x.realm,70,'el reino'),conflict:need(x.conflict,180,'el conflicto'),opening:need(x.opening,850,'el prólogo'),places:[],people:[]};
+ // Positional compact contract: safe settlement, dangerous road, intermediate location, antagonist stronghold.
+ // A valid full legacy map is accepted above, otherwise enforce a connected route.
+ const aliases={wolf:'lobo',bandit:'bandido',skeleton:'esqueleto',spider:'arana',specter:'espectro',goblin:'goblin',trasgo:'goblin'};
+ const enemy=v=>{const k=norm(v),n=aliases[k]||k;return beasts.includes(n)?n:null;};
+ const threat=enemy(x.places[1]?.threat)||enemy(x.threat)||'bandido';
+ for(const [i,p] of x.places.entries()){
+  const kind=i===0?'settlement':i===3?'dungeon':i===2&&kinds.includes(p?.kind)?p.kind:'road';
+  data.places.push({id:'p'+i,name:need(p?.name,80,'el nombre del lugar '+(i+1)),description:need(p?.description,200,'la descripción del lugar '+(i+1)),kind,links:[...(i>0?['p'+(i-1)]:[]),...(i<3?['p'+(i+1)]:[])],threat:i===1?threat:i===2?enemy(p?.threat):null});
+ }
+ for(const [i,n] of x.people.entries()){
+  const role=i===0?'merchant':i===3?( ['outlaw','mercenary','guard','scholar'].includes(n?.role)?n.role:'outlaw'):(roles.includes(n?.role)?n.role:i===1?'guard':'traveler');
+  const posture=i===0?'wary':i===3?'fanatic':(i===1?['reserved','wary','friendly']:postures).includes(n?.posture)?n.posture:i===1?'reserved':'friendly';
+  data.people.push({id:'n'+i,name:need(n?.name,60,'el nombre del personaje '+(i+1)),place:i<2?'p0':i===2?'p2':'p3',role,posture,description:need(n?.description,150,'el oficio del personaje '+(i+1)),personality:need(n?.personality,90,'la personalidad del personaje '+(i+1)),goal:need(n?.goal,120,'el objetivo del personaje '+(i+1)),boundary:need(n?.boundary,100,'el límite del personaje '+(i+1))});
+ }
+ if(new Set(data.places.map(p=>norm(p.name))).size!==4||data.places.some(p=>existing?.places.some(q=>norm(q.name)===norm(p.name))))throw Error('Los lugares tienen nombres repetidos; se necesitan nombres originales.');
+ if(new Set(data.people.map(n=>norm(n.name))).size!==4||data.people.some(n=>existing?.npcs.some(q=>norm(q.name)===norm(n.name))))throw Error('Los personajes tienen nombres repetidos; se necesitan nombres originales.');
+ return blueprint(data,existing);
+}
+export async function prepareBlueprint(request,existing=null,options={}){
+ // At most two inference calls, only retry structural rejection, not quota/network errors.
+ for(let attempt=0;attempt<2;attempt++){
+  if(options.cancelled?.())throw Error('Preparación cancelada');
+  options.onAttempt?.(attempt);
+  const raw=await request(attempt);
+  if(options.cancelled?.())throw Error('Preparación cancelada');
+  try{return compileBlueprint(raw,existing);}catch(e){if(attempt===1)throw Error('Cloudflare no entregó una campaña válida tras dos intentos. '+e.message);options.onReject?.(e.message);}
+ }
+}
