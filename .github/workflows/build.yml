@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
-        run: node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/chronicle.mjs && node --check windows/web/living.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
+        run: bash -n android/build-cloud.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/chronicle.mjs && node --check windows/web/living.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
       - name: Mobile browser QA (mock native bridge)
         timeout-minutes: 5
         run: |
@@ -89,7 +89,9 @@ jobs:
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
           "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
-      - run: gradle -p android --no-daemon assembleRelease
+      - name: Assemble cloud APK (cache first, bounded network retry)
+        shell: bash
+        run: bash android/build-cloud.sh
       - name: Sign and verify the single release APK
         env:
           KEY_PASS: ${{ secrets.AEGIRON_KEYSTORE_PASSWORD }}
