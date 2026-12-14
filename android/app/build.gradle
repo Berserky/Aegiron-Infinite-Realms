@@ -6,8 +6,8 @@ android {
   applicationId 'com.aegiron.realms'
   minSdk 28
   targetSdk 34
-  versionCode 35
-  versionName '0.18.0'
+  versionCode 36
+  versionName '0.18.1'
  }
  sourceSets { main { assets.srcDirs = ["$buildDir/generated/cloudAssets"]; jniLibs.srcDirs = [] } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
