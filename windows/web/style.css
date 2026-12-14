@@ -105,3 +105,5 @@ body[data-light=true] .rpg-dialog,body[data-light=true] .sheet-tile,body[data-li
 .tactical-command button{flex-shrink:0;min-height:44px}
 
 .tactical-grid .tactical-cell[data-kind=rough]{background:#675044;color:#fff}.mastery-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.mastery-actions small{grid-column:1/-1}.mastery-actions button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+
+.npc-life{display:grid;gap:6px;margin:10px 0;padding:10px;border:1px solid var(--accent);border-radius:10px;overflow-wrap:anywhere}.npc-life p{margin:0}.npc-life small{display:block;line-height:1.35}
