@@ -14,7 +14,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Validate RPG and Android UI before installing SDK
-        run: bash -n android/build-local-art.sh && bash -n android/build-vulkan-art.sh && node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/rebirth.mjs && node --check windows/web/chronicle.mjs && node --check windows/web/living.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
+        run: node --check windows/web/app.mjs && node --check windows/web/creator.mjs && node --check windows/web/play.mjs && node --check windows/web/chronicle.mjs && node --check windows/web/living.mjs && node --test windows/web/tests.mjs windows/web/signing-tests.mjs
       - name: Mobile browser QA (mock native bridge)
         timeout-minutes: 5
         run: |
@@ -53,13 +53,7 @@ jobs:
           path: ${{ runner.temp }}/aegiron-visual/*.png
           if-no-files-found: ignore
           retention-days: 14
-      - name: Validate native memory policy on JVM
-        run: |
-          mkdir -p /tmp/aegiron-memory-test
-          javac -d /tmp/aegiron-memory-test android/app/src/main/java/com/aegiron/realms/ArtMemoryPolicy.java android/app/src/main/java/com/aegiron/realms/ArtFeedback.java android/tests/ArtMemoryPolicyTest.java android/tests/ArtFeedbackTest.java
-          java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtMemoryPolicyTest
-          java -cp /tmp/aegiron-memory-test com.aegiron.realms.ArtFeedbackTest
-      - name: Require permanent signing configuration before native build
+      - name: Require permanent signing configuration before Android build
         env:
           KEY_B64: ${{ secrets.AEGIRON_KEYSTORE_B64 }}
           KEY_PASS: ${{ secrets.AEGIRON_KEYSTORE_PASSWORD }}
@@ -94,17 +88,7 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
           set -o pipefail
-          "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
-      - name: Build offline SDXL engine for ARM64 (CPU)
-        shell: bash
-        run: bash android/build-local-art.sh
-      - name: Build required experimental Vulkan engine
-        timeout-minutes: 40
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libvulkan-dev glslc glslang-tools spirv-headers
-          timeout 36m bash android/build-vulkan-art.sh
+          "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
       - run: gradle -p android --no-daemon assembleRelease
       - name: Sign and verify the single release APK
         env:
@@ -123,12 +107,15 @@ jobs:
             echo "::error::APK signing certificate mismatch"; exit 1
           fi
           echo 'PASS: release APK signature matches pinned certificate'
-      - name: Verify packaged native library and assets
+      - name: Verify cloud-only APK and assets
         run: |
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_jni.so'
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd.so'
-          unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" | grep -Fx 'lib/arm64-v8a/libaegiron_sd_vk.so'
-          for f in index.html app.mjs engine.mjs creator.mjs play.mjs rebirth.mjs chronicle.mjs living.mjs style.css; do unzip -Z1 "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" | grep -Fx "assets/$f"; done
+          apk="$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/cloud-apk-contents.txt"
+          if grep -Eq '^lib/|\.gguf$|assets/(tests\.mjs|ui-smoke\.cjs|rebirth\.mjs)' "$RUNNER_TEMP/cloud-apk-contents.txt"; then echo "::error::Unexpected legacy payload in cloud APK"; exit 1; fi
+          for f in index.html app.mjs engine.mjs creator.mjs play.mjs chronicle.mjs living.mjs style.css; do grep -Fx "assets/$f" "$RUNNER_TEMP/cloud-apk-contents.txt"; done
+          size="$(stat -c%s "$apk")"
+          echo "Cloud APK size: $size bytes"
+          test "$size" -lt 5000000
           sha256sum "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" > "$RUNNER_TEMP/aegiron-dist/SHA256.txt"
       - name: Remove private signing material
         if: always()
