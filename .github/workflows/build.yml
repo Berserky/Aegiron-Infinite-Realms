@@ -172,6 +172,7 @@ jobs:
           expected="$(awk '{print $1}' dist/SHA256.txt)"
           actual="$(sha256sum "dist/AEGIRON-$code.apk" | cut -d' ' -f1)"
           [[ "$actual" == "$expected" ]]
+          source_token="$GH_TOKEN"
           repo="$GITHUB_REPOSITORY"
           target="$GITHUB_SHA"
           if [[ -n "$DISTRIBUTION_REPO" ]]; then
@@ -181,6 +182,8 @@ jobs:
             target="$(gh repo view "$repo" --json defaultBranchRef --jq '.defaultBranchRef.name')"
             test -n "$target"
           fi
+          head="$(GH_TOKEN="$source_token" gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then echo "::notice::A newer main commit exists; skipping stale publication."; exit 0; fi
           tag="v$version"
           if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
             echo "::notice::Version already exists; never replace a released APK. Increment versionCode and versionName for new builds."
