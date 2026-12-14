@@ -1,3 +1,4 @@
+import {fixedEnemy} from './story.mjs';
 import {freedomTick} from './freedom.mjs';
 import {destinyTick} from './destiny.mjs';
 import {legendTick} from './legends.mjs';
@@ -57,7 +58,7 @@ export function wanted(g){const cases=localCases(g),fine=cases.reduce((a,c)=>a+c
 export function advanceSociety(g,{from=null,wait=false}={}){const s=societyWorld(g);s.clock=bounded(s.clock+1,0,100000000);s.party=s.party.filter(id=>npcAt(g,id)?.profile?.hp>0);if(from){for(const id of s.party){const n=npcAt(g,id);if(n.location===from)n.location=g.current;}for(const q of s.quests)if(q.state==='active'&&q.dest===g.current)q.state='visited';}
  for(const r of s.rumors){if(r.hops>=3||r.next>s.clock)continue;const neighbors=r.reached.flatMap(id=>place(g,id)?.links||[]).filter(id=>place(g,id));r.reached=[...new Set([...r.reached,...neighbors])].slice(0,150);r.hops++;r.next=s.clock+3;}
  // Only use graph edges. No offscreen teleports; never move a PNJ during an ordinary conversation.
- if(wait||from){const phase=worldTime(s).phase;for(const c of s.contacts){const n=npcAt(g,c.npc);if(!n||n.profile?.hp<=0||s.party.includes(n.id)||(!wait&&n.location===g.current))continue;const home=place(g,c.home);if(!home)continue;const dest=phase==='Noche'?home.id:(['guard','traveler','mercenary'].includes(c.faction)?home.links[0]||home.id:home.id);if(dest!==n.location&&place(g,n.location)?.links.includes(dest))n.location=dest;}}
+ if(wait||from){const phase=worldTime(s).phase;for(const c of s.contacts){const n=npcAt(g,c.npc);if(!n||n.profile?.hp<=0||fixedEnemy(g,n)||s.party.includes(n.id)||(!wait&&n.location===g.current))continue;const home=place(g,c.home);if(!home)continue;const dest=phase==='Noche'?home.id:(['guard','traveler','mercenary'].includes(c.faction)?home.links[0]||home.id:home.id);if(dest!==n.location&&place(g,n.location)?.links.includes(dest))n.location=dest;}}
  // A bounty hunter is introduced only at a known location with a transmitted open warrant, never on every turn.
  const law=wanted(g);if((from||wait)&&law.bounty>0&&g.npcs.length<250&&!g.npcs.some(n=>n.location===g.current&&n.societyHunter)){const name='Cazador de recompensas de '+text(place(g,g.current)?.name,50);if(!g.npcs.some(n=>n.name===name)){g.npcs.push({id:crypto.randomUUID(),name,description:'Mercenario adulto contratado para localizar personas buscadas',location:g.current,relationship:'Desconocido',goal:'Reclamar recompensas legítimas',societyHunter:true});ledger(s,'Un cazarrecompensas ha llegado a '+place(g,g.current).name+'.');}}
  civilTick(g,s.clock);intelligenceTick(g,s.clock);legendTick(g,s.clock);destinyTick(g,s.clock);freedomTick(g,s.clock);return s;}
