@@ -1,3 +1,4 @@
+import {recordSocietyEvent} from './society.mjs';
 // Authoritative local social rules. No remote score mutation or extra inference.
 import {mod,proficiency} from './engine.mjs';
 const str=(v,n=160)=>typeof v==='string'?v.trim().slice(0,n):'';
@@ -42,7 +43,7 @@ const effects={
  theftSeen:{affinity:-12,trust:-20,respect:-5,fear:0}
 };
 export function socialEvent(g,n,kind,reason,key,isPublic=false){const s=socialWorld(g),effect=effects[kind];if(!effect||!n||!g.npcs.includes(n)||n.location!==g.current)return null;const unique=str(key,220);if(!unique||s.events.some(e=>e.key===unique))return null;const b=n.bond,delta={};for(const a of axes){const prev=b[a];b[a]=num(prev+effect[a],a==='fear'?0:-100,100);delta[a]=b[a]-prev;}b.met=true;if(isPublic){let r=s.regions.find(x=>x.place===g.current);if(!r){r={place:g.current,aid:0,crime:0,menace:0,service:0};s.regions.push(r);}const v={help:{aid:10},paidService:{service:8},assault:{crime:12,menace:10},theftSeen:{crime:10},betrayal:{crime:8,menace:4},intimidate:{menace:5},insult:{menace:2}}[kind]||{};for(const k of Object.keys(v))r[k]=num(r[k]+v[k],0,100);}
- const e={key:unique,kind,place:g.current,target:n.id,reason:str(reason,180),public:!!isPublic,delta};s.events.push(e);s.events=s.events.slice(-160);return e;}
+ const e={key:unique,kind,place:g.current,target:n.id,reason:str(reason,180),public:!!isPublic,delta};s.events.push(e);s.events=s.events.slice(-160);recordSocietyEvent(g,e);return e;}
 export function socialDifficulty(g,n,skill,base=15){if(!n||!['Persuasión','Engaño','Intimidación','Perspicacia'].includes(skill))return base;socialWorld(g);const b=n.bond,p=n.profile.abilities;let offset=0;if(skill==='Persuasión')offset=b.trust>=25&&b.affinity>=15?-5:b.trust<=-20||b.affinity<=-25?5:0;if(skill==='Engaño'||skill==='Perspicacia')offset=mod(p.WIS)>=2?5:0;if(skill==='Intimidación')offset=b.fear>=25?-5:b.respect>=35&&b.fear<10?5:0;return num(base+offset,10,20,15);}
 export function resolveSocialCheck(c,p,success){const g=c.living;if(!g)return null;const n=presentNpc(g,p.targetId)||actionNpc(g,p.action);if(!n)return null;const kind=p.skill==='Persuasión'?(success?'persuade':'refused'):p.skill==='Engaño'?(success?'deceive':'exposed'):p.skill==='Intimidación'?(success?'intimidate':'threatFailed'):null;if(!kind)return null;return socialEvent(g,n,kind,p.action,'check:'+kind+':'+n.id+':'+words(p.action).slice(0,120),false);}
 export function narrativeSocial(g,reply,action,resolved=false,arrival=false){if(!g||arrival)return [];socialWorld(g);const out=[],t=words(action),negative=/\b(no quiero|no voy a|no intento|sin intentar|si puedo|si pudiera)\b/.test(t);if(negative)return out;
