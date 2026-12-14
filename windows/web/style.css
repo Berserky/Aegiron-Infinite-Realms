@@ -45,3 +45,5 @@ main,header,.campaignbar,nav{max-width:780px}.campaignbar{padding-block:8px}.cam
 .society-block{margin:10px 0}.society-row{padding:10px 0;border-top:1px solid #554936}.society-row strong,.society-row small{display:block}.society-row p{overflow-wrap:anywhere}.society-block button,.social-card button{margin:4px 4px 0 0;max-width:100%;white-space:normal}
 
 #civilcontent .society-row,#civilinventory .society-row{display:flex;flex-direction:column;gap:4px}#civilcontent button,#civilinventory button{align-self:flex-start;max-width:100%;white-space:normal}
+
+#intelligencecontent .society-row{display:flex;flex-direction:column;gap:4px}#intelligencecontent button{align-self:flex-start;max-width:100%;white-space:normal}#intelligencecontent p{overflow-wrap:anywhere}
