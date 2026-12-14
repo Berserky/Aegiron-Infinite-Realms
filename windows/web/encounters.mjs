@@ -34,7 +34,7 @@ function actionFor(g,x,method){if(method==='inspect')return 'Examino '+gateName(
 export function encounterOptions(c,npcId=null){
  const g=c.living;if(!g||!g.story)return [];const out=[];
  if(!npcId)for(const x of activeGates(g)){
-  const options=x.inspected?['force','pick',...(witnessFor(g,x)?.testimony?['testimony']:[]),...(x.methods.length>=2?['bypass']:[])]:['inspect','force','pick'];
+  const options=[...(!x.inspected?['inspect']:[]),'force','pick',...(witnessFor(g,x)?.testimony?['testimony']:[]),...(x.methods.length>=2?['bypass']:[])];
   for(const method of options)if(!x.methods.includes(method))out.push({kind:'action',label:({inspect:'Examinar acceso',force:'Forzar tranca · d20',pick:'Manipular cerradura · d20',testimony:'Usar testimonio',bypass:'Desmontar tranca · 3 turnos'})[method]+' — '+site(g,x.dest).name,action:actionFor(g,x,method)});
  }
  for(const x of activeTalks(g).filter(t=>!npcId||t.npc===npcId)){
@@ -44,10 +44,10 @@ export function encounterOptions(c,npcId=null){
   for(const method of options)if(!x.methods.includes(method))out.push({kind:'action',label:({ask:'Preguntar por el acceso',show:'Mostrar lo descubierto',persuade:'Solicitar testimonio · d20',deceive:'Engañar para obtener testimonio · d20',threaten:'Exigir testimonio · d20'})[method]+(!npcId?' — '+person(g,x.npc).name:''),action:actionFor(g,x,method)});
  }return out;
 }
-function identify(g,value){
+export function matchEncounter(g,value){
  const t=norm(value);if(/[?;]/.test(value)||/^(no |si |quizas )/.test(t)||/\b(luego|despues)\b/.test(t))return null;
- for(const x of activeGates(g))for(const m of ['inspect','force','pick','testimony','bypass'])if(t===norm(actionFor(g,x,m)))return {id:x.id,method:m,type:'gate'};
- for(const x of activeTalks(g))for(const m of ['ask','show','persuade','deceive','threaten'])if(t===norm(actionFor(g,x,m)))return {id:x.id,method:m,type:'talk'};
+ for(const x of encounters(g).gates.filter(x=>near(g,x)))for(const m of ['inspect','force','pick','testimony','bypass'])if(t===norm(actionFor(g,x,m)))return {id:x.id,method:m,type:'gate'};
+ for(const x of encounters(g).talks.filter(x=>present(g,person(g,x.npc))))for(const m of ['ask','show','persuade','deceive','threaten'])if(t===norm(actionFor(g,x,m)))return {id:x.id,method:m,type:'talk'};
  const gates=activeGates(g);if(gates.length===1){
   const x=gates[0],name=norm(site(g,x.dest).name),ref=t.includes(name)||/\b(puerta|tranca|cerradura|acceso)\b/.test(t);
   if(ref){const m=/^(?:quiero |intento )?(?:examino|examinar|inspecciono|investigo|observo)\b/.test(t)?'inspect':/^(?:quiero |intento )?(?:fuerzo|forzar|rompo|derribo|empujo)\b/.test(t)?'force':/^(?:quiero |intento )?(?:manipulo|abro|ganzuo|fuerza la cerradura)\b/.test(t)?'pick':null;if(m)return {id:x.id,method:m,type:'gate'};}
@@ -71,9 +71,10 @@ function check(g,d){
  return {skill:methods[d.method],dc,targetId:n.id};
 }
 export function encounterIntent(c,value){
- const g=c.living;if(!g?.story)return null;const d=identify(g,value);if(!d)return null;
+ const g=c.living;if(!g?.story)return null;const d=matchEncounter(g,value);if(!d)return null;
  const x=d.type==='gate'?gateFor(g,d.id):talkFor(g,d.id);
  if(d.type==='gate'){
+  if(x.opened)return {noAdvance:true,text:'El acceso ya está abierto.'};
   if(d.method==='inspect'){if(x.inspected)return {noAdvance:true,text:'Ya conoces la tranca y su mecanismo.'};x.inspected=true;return {text:add(g,'Examinas el '+gateName(g,x)+'. La tranca tiene un pasador accesible: ahora conoces su mecanismo. Puedes usar esta observación al negociar.'),turns:1};}
   if(d.method==='testimony'||d.method==='bypass'){
    if(d.method==='testimony'&&!witnessFor(g,x)?.testimony||d.method==='bypass'&&x.methods.length<2)throw Error('Aún no cumples los requisitos para ese método.');
@@ -81,6 +82,7 @@ export function encounterIntent(c,value){
   }
  }else{
   const n=person(g,x.npc),gate=encounters(g).gates.find(q=>q.chapter===x.chapter);
+  if(x.testimony)return {noAdvance:true,text:'Ya has registrado el testimonio de '+n.name+'.'};
   if(d.method==='ask'){if(x.state!=='new')return {noAdvance:true,text:n.name+' ya ha expuesto sus condiciones. No obtendrás más repitiendo la pregunta.'};x.state='open';return {text:add(g,n.name+' conoce el mecanismo del acceso, pero no quiere comprometerse sin garantías. Puedes solicitar su testimonio, o presentar una observación real de la tranca.'),turns:1};}
   if(d.method==='show'){if(!gate?.inspected||x.evidence)throw Error('No tienes una observación nueva del acceso que mostrar.');x.evidence=true;x.state='open';return {text:add(g,n.name+' reconoce el mecanismo que describes. Acepta escuchar una nueva petición, sin prometer colaboración.'),turns:1};}
  }
