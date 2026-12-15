@@ -1,3 +1,4 @@
+import {newRpg2,campaignTitle,places as rpgPlaces} from './rpg2.mjs';
 import {abilities,mod,randomDie,freshCampaign,freshCharacter,newEncounter} from './engine.mjs';
 export const species=['Humano','Elfo','Enano','Mediano','Dracónido','Tiefling','Gnomo','Orco','Aasimar','Goliat'];
 export const classes={
@@ -17,7 +18,7 @@ export const backgrounds=['Forastero','Soldado','Erudito','Artista','Criminal','
 export const skin=['#e1b38f','#a96d4c','#754730','#c2af91','#7c9281','#b66d72'];
 export const hair=['#27232b','#6c4232','#c8ae73','#cdd1dd','#543f66'];
 export const colors=['#243c48','#5b2639','#314b35','#665032','#44365d'];
-export function draft(){return {name:'',species:'Humano',className:'Guerrero',background:'Forastero',personality:'',goal:'',appearance:'',skin:0,hair:0,cloak:0,style:0,method:'standard',stats:recommend('Guerrero'),rolled:[]};}
+export function draft(){return {name:'',species:'Humano',className:'Guerrero',background:'Forastero',personality:'',goal:'',appearance:'',history:'',skin:0,hair:0,cloak:0,style:0,method:'standard',stats:recommend('Guerrero'),rolled:[]};}
 export function recommend(className,values=[15,14,13,12,10,8]){const order=(classes[className]||classes.Guerrero).order.split(' ');return Object.fromEntries(order.map((k,i)=>[k,values[i]]));}
 export function rolledStats(className,rng=randomDie){const rolls=Array.from({length:6},()=>Array.from({length:4},()=>rng(6)));const scores=rolls.map(r=>[...r].sort((a,b)=>b-a).slice(0,3).reduce((a,b)=>a+b,0)).sort((a,b)=>b-a);return {stats:recommend(className,scores),rolled:rolls};}
 export function validDraft(d){return !!d.name.trim()&&d.name.length<=60&&species.includes(d.species)&&Object.hasOwn(classes,d.className)&&backgrounds.includes(d.background)&&Object.keys(abilities).every(k=>Number.isInteger(d.stats[k])&&d.stats[k]>=3&&d.stats[k]<=18)&&((d.method==='standard'&&Object.values(d.stats).sort((a,b)=>a-b).join()==='8,10,12,13,14,15')||(d.method==='dice'&&d.rolled.length===6&&Object.values(d.stats).sort((a,b)=>a-b).join()===d.rolled.map(r=>[...r].sort((a,b)=>b-a).slice(0,3).reduce((a,b)=>a+b,0)).sort((a,b)=>a-b).join()));}
@@ -35,3 +36,26 @@ export function validChatDraft(c,d){return !!d&&typeof d.prompt==='string'&&type
 
 export function instantOpening(c){const o=c.origin||{realm:c.world,place:'un camino desconocido',hook:'un rumor inquietante'};return 'Capítulo I — '+o.realm+'\n\n'+c.character.name+' llega a '+o.place+'. Algo rompe la calma: '+o.hook+'. El destino acaba de abrir una puerta.\n\n¿Qué decides hacer?';}
 export function localImagePrompt(c,kind,scene=''){const ch=c.character;return (kind==='portrait'?'masterpiece, cinematic dark fantasy, highly detailed realistic painterly half-body character portrait, dramatic chiaroscuro, intricate armor, sharp expressive eyes, ':'masterpiece, cinematic dark fantasy landscape, atmospheric dramatic lighting, highly detailed realistic illustration, ')+[ch.species,ch.className,ch.notes].filter(Boolean).join(', ').slice(0,950)+(kind==='scene'?', '+String(scene).slice(0,1100):'');}
+
+// W00.3.1: RPG creation does not invoke the archived random-world generator.
+// Character is a display/art profile; mutable rules live only in rpg2.hero.
+export const RPG_PROFILE_FORMAT='rpg2-profile-v1';
+export const ORIGIN_LIMITS=Object.freeze({history:6000,personality:300,goal:300,appearance:600});
+export function createRpgCampaign(d){
+ const full=makeCharacter(d);
+ const heroOrigin={background:d.background};
+ for(const [key,max] of Object.entries(ORIGIN_LIMITS)){
+  const value=d[key]??'';
+  if(typeof value!=='string'||value.length>max)throw Error('Texto del origen inválido: '+key);
+  heroOrigin[key]=value;
+ }
+ const c=freshCampaign(full.name+' · '+campaignTitle);
+ c.recordFormat=RPG_PROFILE_FORMAT;
+ c.character={name:full.name,species:full.species,className:full.className,background:full.background,portrait:{...full.portrait},notes:[heroOrigin.personality,heroOrigin.goal&&'Meta: '+heroOrigin.goal,heroOrigin.appearance&&'Aspecto: '+heroOrigin.appearance].filter(Boolean).join('\n')};
+ c.heroOrigin=heroOrigin;
+ c.world='Valdoria · territorio piloto';
+ c.rpg2=newRpg2(full);
+ c.gallery=[{id:'origin',title:'Llegada a Valdoria',kind:'scene',seed:1,caption:rpgPlaces[c.rpg2.location].name+' · '+rpgPlaces[c.rpg2.location].description}];
+ c.started=true;c.introPending=false;
+ return c;
+}
