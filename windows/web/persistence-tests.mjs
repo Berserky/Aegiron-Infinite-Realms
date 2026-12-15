@@ -18,3 +18,33 @@ test('W00.2 collision changes only identity and never overwrites existing campai
 test('W00.2 unknown export and corrupt RPG are rejected without normalization',()=>{const c=make();assert.throws(()=>importCampaignRecord(JSON.stringify({version:3,campaign:c}),[],()=> 'x'));c.rpg2.hero.gold=-1;assert.throws(()=>importCampaignRecord(exportCampaignRecord(c),[],()=> 'x'));assert.deepEqual(JSON.parse(exportCampaignRecord(c)).campaign,c);});
 test('W00.2 UTF-8 byte limit and structural depth enforced',()=>{assert.equal(utf8Bytes('á🐉'),6);assert.throws(()=>parseJson('"'+ 'é'.repeat(MAX_SAVE_BYTES/2)+'"'));let x={};for(let i=0;i<98;i++)x={child:x};assert.throws(()=>parseJson(JSON.stringify(x)));});
 test('W00.2 reload preserves earned progress and stale decisions cannot duplicate spending',()=>{const c=make(),start=c.rpg2;const next=execute(validatedRpg2(start),'aid',start.revision,()=>10).state;c.rpg2=next;const loaded=loadStateSafely(()=>serializeState(state(c)),fresh).state.campaigns[0].rpg2;assert.deepEqual(loaded,next);assert.throws(()=>execute(loaded,'aid',start.revision));assert.throws(()=>execute(loaded,'aid',loaded.revision));assert.equal(loaded.hero.gold,15);});
+
+import {draft,createRpgCampaign,RPG_PROFILE_FORMAT} from './creator.mjs';
+import {campaignProblem} from './persistence.mjs';
+const nativeDraft=(name='Origen QA')=>({...draft(),name,history:'Mi aldea cayó.\nMi hermana viajó al norte.\nNo sé quién dio la orden.',personality:'Reservado y leal',goal:'Encontrar a mi hermana',appearance:'Cabello plateado'});
+test('W00.3.1 new heroes share the same pilot geography, not random legacy origins',()=>{
+ const a=createRpgCampaign(nativeDraft('A')),b=createRpgCampaign(nativeDraft('B'));
+ assert.notEqual(a.id,b.id);assert.equal(a.world,b.world);assert.equal(a.rpg2.location,b.rpg2.location);
+ assert.equal(a.recordFormat,RPG_PROFILE_FORMAT);assert.equal(a.introPending,false);
+ for(const c of [a,b]){for(const k of ['origin','living','battle','pendingRoll','pendingIntent','chatDraft'])assert.equal(Object.hasOwn(c,k),false);assert.equal(campaignProblem(c),null);}
+});
+test('W00.3.1 mutable resources exist only in RPG hero, not profile',()=>{
+ const c=createRpgCampaign(nativeDraft());assert.equal(c.rpg2.hero.gold,20);
+ for(const k of ['gold','hp','maxHp','level','xp','abilities','skills','inventory','ac'])assert.equal(Object.hasOwn(c.character,k),false);
+ c.rpg2=execute(c.rpg2,'aid',0,()=>10).state;assert.equal(c.rpg2.hero.gold,15);assert.equal(campaignProblem(c),null);
+});
+test('W00.3.1 explicit origin survives storage, export and import without rewriting text',()=>{
+ const d=nativeDraft(),c=createRpgCampaign(d);assert.deepEqual(c.heroOrigin,{background:d.background,history:d.history,personality:d.personality,goal:d.goal,appearance:d.appearance});
+ const raw=serializeState(state(c));assert.deepEqual(loadStateSafely(()=>raw,fresh).state.campaigns[0],c);
+ assert.deepEqual(importCampaignRecord(exportCampaignRecord(c),[],()=> 'unused'),c);
+});
+test('W00.3.1 reject overlong origin and duplicated or contradictory identity',()=>{
+ assert.throws(()=>createRpgCampaign({...nativeDraft(),history:'x'.repeat(6001)}));
+ for(const change of [c=>c.character.gold=20,c=>c.character.name='Otro',c=>c.heroOrigin.goal=123,c=>c.living={},c=>c.recordFormat='future']){const c=createRpgCampaign(nativeDraft());change(c);assert.ok(campaignProblem(c));}
+});
+test('W00.3.1 old campaign remains untouched and playable under alpha rules',()=>{
+ const old=make('old');const copy=structuredClone(old),next=createRpgCampaign(nativeDraft());
+ const reloaded=loadStateSafely(()=>serializeState(state(old,next)),fresh);
+ assert.deepEqual(reloaded.state.campaigns[0],copy);assert.equal(campaignProblem(old),null);
+ assert.equal(reloaded.state.campaigns[1].rpg2.hero.gold,20);
+});
