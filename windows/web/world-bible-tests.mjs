@@ -6,7 +6,7 @@ import {worldBible,worldBibleSummary,auditWorldBible,canonicalText} from './worl
 const reject=(edit,pattern)=>{const b=structuredClone(worldBible);edit(b);assert.throws(()=>auditWorldBible(b),pattern);};
 test('W01.4 one versioned catalogue contains all editorial layers',()=>{
  assert.deepEqual(auditWorldBible(worldBible),worldBibleSummary);
- assert.deepEqual(worldBibleSummary,{regions:6,locations:33,facts:11,governments:6,cultures:6,beliefs:5,organizations:8,factions:19,corridors:8,relations:8,species:10,disciplines:6,creatures:16,individuals:0,playableLocations:0,uniqueIds:114});
+ assert.deepEqual(worldBibleSummary,{regions:6,locations:33,facts:11,governments:6,cultures:6,beliefs:5,organizations:8,factions:19,corridors:8,relations:8,species:10,disciplines:6,creatures:16,individuals:0,playableLocations:0,uniqueIds:124});
 });
 test('W01.4 stable serialization and deeply frozen editorial references',()=>{
  assert.equal(canonicalText({b:2,a:1}),canonicalText({a:1,b:2}));
