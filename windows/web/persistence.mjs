@@ -1,5 +1,6 @@
 // W00.2: local storage boundary. No canon or legacy narrative mutation.
 import {restoreRpg2} from './rpg2.mjs';
+import {RPG_PROFILE_FORMAT,ORIGIN_LIMITS,backgrounds} from './creator.mjs';
 export const MAX_SAVE_BYTES=20_000_000;
 export const utf8Bytes=s=>new TextEncoder().encode(s).length;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
@@ -23,6 +24,13 @@ export function campaignProblem(c){
  if(!object(c)||!id(c.id)||typeof c.name!=='string'||!object(c.character)||typeof c.character.name!=='string'||!Array.isArray(c.journal)||!Array.isArray(c.rolls)||typeof c.world!=='string'||typeof c.memory!=='string')return 'Estructura de campaña incompatible.';
  if(own(c,'gallery')&&(!Array.isArray(c.gallery)||c.gallery.some(x=>!object(x)||typeof x.title!=='string')))return 'Galería incompatible.';
  if(own(c,'rpg2'))try{validatedRpg2(c.rpg2);}catch(e){return e.message;}
+ if(own(c,'recordFormat')){
+  if(c.recordFormat!==RPG_PROFILE_FORMAT)return 'Formato de perfil desconocido.';
+  if(!c.rpg2||!object(c.heroOrigin)||!backgrounds.includes(c.heroOrigin.background)||Object.keys(ORIGIN_LIMITS).some(k=>typeof c.heroOrigin[k]!=='string'||c.heroOrigin[k].length>ORIGIN_LIMITS[k]))return 'Origen de personaje incompatible.';
+  if(['name','species','className'].some(k=>c.character[k]!==c.rpg2.hero[k])||c.character.background!==c.heroOrigin.background)return 'Identidad de personaje contradictoria.';
+  if(['gold','hp','maxHp','level','xp','abilities','skills','inventory','ac'].some(k=>own(c.character,k)))return 'Recursos duplicados fuera del motor RPG.';
+  if(['origin','living','battle','pendingRoll','pendingIntent','followPending','chatDraft'].some(k=>own(c,k))||c.introPending!==false||c.journal.length||c.rolls.length)return 'El perfil RPG contiene estado del modo retirado.';
+ }
  return null;
 }
 export function inspectState(s){
