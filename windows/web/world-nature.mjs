@@ -13,7 +13,7 @@ export const speciesProfiles=freeze([
       "region:vey"
     ],
     "body": "Gran diversidad de estaturas y rasgos; madurez habitual a los 18 años.",
-    "lifespan": "18–90 años de vida habitual",
+    "lifespan": {"maturity": 18, "typicalMin": 70, "typicalMax": 90},
     "traits": "Adaptación cultural, aprendizaje y cooperación; ninguna aptitud universal extraordinaria.",
     "limits": "Clima, nutrición y entrenamiento condicionan sus capacidades.",
     "personhood": true,
@@ -29,7 +29,7 @@ export const speciesProfiles=freeze([
       "region:vey"
     ],
     "body": "Orejas alargadas, sentidos finos y maduración lenta.",
-    "lifespan": "Madurez a los 30; 180–300 años habituales",
+    "lifespan": {"maturity": 30, "typicalMin": 180, "typicalMax": 300},
     "traits": "Memoria sensorial y adaptación a luz tenue; no visión en oscuridad absoluta.",
     "limits": "Longevidad no implica memoria perfecta ni sabiduría automática.",
     "personhood": true,
@@ -45,7 +45,7 @@ export const speciesProfiles=freeze([
       "region:sar"
     ],
     "body": "Constitución compacta, adaptación a esfuerzos y espacios reducidos.",
-    "lifespan": "Madurez a los 25; 130–220 años habituales",
+    "lifespan": {"maturity": 25, "typicalMin": 130, "typicalMax": 220},
     "traits": "Tolerancia al frío y al esfuerzo sostenido.",
     "limits": "No son inmunes a asfixia, derrumbes ni temperaturas extremas.",
     "personhood": true,
@@ -61,7 +61,7 @@ export const speciesProfiles=freeze([
       "region:vey"
     ],
     "body": "Estatura pequeña y manos ágiles; diversidad física individual.",
-    "lifespan": "Madurez a los 18; 90–130 años habituales",
+    "lifespan": {"maturity": 18, "typicalMin": 90, "typicalMax": 130},
     "traits": "Facilidad para moverse por espacios estrechos.",
     "limits": "Alcance y cargas se determinan por equipo y fuerza, no por moralidad.",
     "personhood": true,
@@ -77,7 +77,7 @@ export const speciesProfiles=freeze([
       "region:sar"
     ],
     "body": "Escamas y rasgos reptilianos; familias de linajes variados.",
-    "lifespan": "Madurez a los 20; 90–140 años habituales",
+    "lifespan": {"maturity": 20, "typicalMin": 90, "typicalMax": 140},
     "traits": "Algunos linajes canalizan una descarga elemental breve.",
     "limits": "No todos tienen aliento elemental; no vuelan por defecto ni obedecen a dragones.",
     "personhood": true,
@@ -93,7 +93,7 @@ export const speciesProfiles=freeze([
       "region:leth"
     ],
     "body": "Cuernos, cola u otras marcas de resonancia heredable, variables entre individuos.",
-    "lifespan": "Madurez a los 18; 90–130 años habituales",
+    "lifespan": {"maturity": 18, "typicalMin": 90, "typicalMax": 130},
     "traits": "Algunos perciben perturbaciones de la Trama.",
     "limits": "Las marcas no prueban ascendencia demoníaca ni pacto; no confieren inmunidad.",
     "personhood": true,
@@ -109,7 +109,7 @@ export const speciesProfiles=freeze([
       "region:vey"
     ],
     "body": "Cuerpo pequeño, variación individual en visión y motricidad.",
-    "lifespan": "Madurez a los 22; 140–240 años habituales",
+    "lifespan": {"maturity": 22, "typicalMin": 140, "typicalMax": 240},
     "traits": "Algunos poseen sensibilidad a vibraciones y mecanismos.",
     "limits": "No nacen inventores ni lanzan conjuros sin aprendizaje.",
     "personhood": true,
@@ -125,7 +125,7 @@ export const speciesProfiles=freeze([
       "region:val"
     ],
     "body": "Mandíbula robusta, diversidad de tonos y tamaños corporales.",
-    "lifespan": "Madurez a los 18; 70–100 años habituales",
+    "lifespan": {"maturity": 18, "typicalMin": 70, "typicalMax": 100},
     "traits": "Capacidad física variable; recuperación tras esfuerzo en condiciones normales.",
     "limits": "No existe predisposición moral, violenta o política por especie.",
     "personhood": true,
@@ -141,7 +141,7 @@ export const speciesProfiles=freeze([
       "region:leth"
     ],
     "body": "Marcas de luminosidad heredable o adquirida; aspecto muy diverso.",
-    "lifespan": "Madurez a los 18; 100–160 años habituales",
+    "lifespan": {"maturity": 18, "typicalMin": 100, "typicalMax": 160},
     "traits": "Algunos linajes manifiestan destellos de resonancia vital.",
     "limits": "No implica parentesco divino, santidad o sanación gratuita.",
     "personhood": true,
@@ -157,7 +157,7 @@ export const speciesProfiles=freeze([
       "region:leth"
     ],
     "body": "Estatura generalmente alta y gran variedad de constituciones.",
-    "lifespan": "Madurez a los 20; 80–120 años habituales",
+    "lifespan": {"maturity": 20, "typicalMin": 80, "typicalMax": 120},
     "traits": "Adaptación frecuente a altura y esfuerzo prolongado.",
     "limits": "Alimentación, descanso y aclimatación siguen siendo necesarios.",
     "personhood": true,
@@ -507,7 +507,7 @@ export function validateNaturalCanon(canon,species,laws,disciplines,creatures){
  const unique=(xs,prefix)=>{if(!Array.isArray(xs)||!xs.length||new Set(xs.map(x=>x.id)).size!==xs.length||xs.some(x=>typeof x.id!=='string'||!new RegExp('^'+prefix+':[a-z0-9]+(?:-[a-z0-9]+)*$').test(x.id)))fail('identidad '+prefix);};
  unique(species,'species');unique(disciplines,'magic');unique(creatures,'creature');
  const refs=(xs,valid)=>Array.isArray(xs)&&xs.length>0&&new Set(xs).size===xs.length&&xs.every(v=>valid.has(v));
- for(const x of species){fields(x,['name','body','lifespan','traits','limits']);if(!refs(x.regionIds,regions)||x.personhood!==true||x.playableCandidate!==true||x.exclusiveCulture!==false)fail('especie incompatible '+x.id);}
+ for(const x of species){fields(x,['name','body','traits','limits']);const age=x.lifespan;if(!age||Object.keys(age).sort().join(',')!=='maturity,typicalMax,typicalMin'||!Object.values(age).every(Number.isSafeInteger)||age.maturity<1||age.typicalMin<age.maturity||age.typicalMax<age.typicalMin||age.typicalMax>10000)fail('edades incompatibles '+x.id);if(!refs(x.regionIds,regions)||x.personhood!==true||x.playableCandidate!==true||x.exclusiveCulture!==false)fail('especie incompatible '+x.id);}
  for(const k of ['costRequired','finiteResources','deathFinal'])if(laws[k]!==true)fail('ley obligatoria '+k);
  for(const k of ['freeCreation','forcedLoyalty','omniscience','unrestrictedTravel','echoIsPerson','religiousProof'])if(laws[k]!==false)fail('ley prohibida '+k);
  fields(laws,['source']);
