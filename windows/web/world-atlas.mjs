@@ -13,7 +13,7 @@ export const regionFrames=freeze([
  {id:'region:sar',bounds:[5900,5300,4100,2600],land:[[[0,0],[5854,0],[7700,1800],[9200,3200],[8300,5900],[8700,8300],[7000,10000],[0,10000]]],biome:'coastal'},
  {id:'region:nam',bounds:[3300,6100,2600,3800],land:[[[0,0],[10000,0],[10000,4737],[9200,7600],[7200,10000],[2200,10000],[500,8000],[0,4500]]],biome:'arid'},
  {id:'region:vey',bounds:[200,3500,2400,3200],land:[
-   [[700,2800],[2400,2100],[3600,3600],[3100,5100],[1600,5500],[600,4300]],
+   [[700,2800],[2400,2100],[3400,3600],[3100,5100],[1600,5500],[600,4300]],
    [[3900,2200],[5600,1800],[7200,2600],[7800,3900],[6900,3900],[6100,5100],[4300,5200],[3500,3700]],
    [[1000,5900],[2800,5600],[3800,7200],[2700,8100],[1100,7400]]
  ],biome:'archipelago'}
@@ -52,7 +52,7 @@ export function toRegion(regionId,point){
 export function worldPosition(placeId){
  const p=places.get(placeId);if(!p)throw Error('Lugar desconocido');
  // Interior coordinates are local to the parent, never falsely projected as region coordinates.
- if(p.parentId!==null)return {point:worldPosition(p.parentId).point,anchorId:worldPosition(p.parentId).anchorId,local:true};
+ if(p.parentId!==null){const parent=worldPosition(p.parentId);return {...parent,local:true};}
  return {point:toWorld(p.regionId,[p.x,p.y]),anchorId:p.id,local:false};
 }
 // Relief symbols have geographic anchors; elevations are design estimates, not gameplay stats.
@@ -93,6 +93,10 @@ export function validateAtlas(){
   const [x,y,w,h]=f.bounds,r=regions.get(f.id);
   if(!f.bounds.every(Number.isSafeInteger)||x<0||y<0||w<=0||h<=0||x+w>10000||y+h>10000||x+w/2!==r.x||y+h/2!==r.y)throw Error('Marco regional '+f.id);
   for(const poly of f.land)validatePolygon(poly);
+  for(let i=0;i<f.land.length;i++)for(let j=i+1;j<f.land.length;j++){
+   const a=f.land[i],b=f.land[j];
+   if(inPolygon(a[0],b)||inPolygon(b[0],a)||a.some((p,k)=>b.some((q,l)=>segmentsIntersect(p,a[(k+1)%a.length],q,b[(l+1)%b.length]))))throw Error('Islas superpuestas '+f.id);
+  }
   for(const p of canon.locations.filter(p=>p.regionId===f.id&&p.parentId===null)){
    const land=f.land.some(poly=>inPolygon([p.x,p.y],poly));if(land===(p.kind==='sea'))throw Error('Anclaje tierra/agua '+p.id);
   }
@@ -102,12 +106,13 @@ export function validateAtlas(){
   if(Math.min(x+w,a+c)>Math.max(x,a)&&Math.min(y+h,b+d)>Math.max(y,b))throw Error('Marcos regionales superpuestos');
  }
  for(const r of relief){const f=frames.get(r.regionId);if(!f||!r.points.every(p=>validPoint(p)&&f.land.some(poly=>inPolygon(p,poly)))||!Number.isSafeInteger(r.elevationM)||r.elevationM<0)throw Error('Relieve inválido '+r.id);}
- const water=new Map(rivers.map(r=>[r.id,r]));
+ const water=new Map(rivers.map(r=>[r.id,r]));if(water.size!==rivers.length)throw Error('Río duplicado');
  for(const r of rivers){
   if(r.nodes.length<2||r.nodes.some((n,i)=>!validPoint(n.point)||!Number.isSafeInteger(n.elevationM)||n.elevationM<0||(i>0&&n.elevationM>r.nodes[i-1].elevationM)))throw Error('Cuenca inválida '+r.id);
   const last=r.nodes.at(-1);
   if(r.joins){const target=water.get(r.joins);if(!target||target===r||r.outlet!==null||!target.nodes.some(n=>n.point.join(',')===last.point.join(',')&&n.elevationM===last.elevationM))throw Error('Confluencia inválida');}
   else if(!['western-sea','eastern-sea'].includes(r.outlet)||last.elevationM!==0)throw Error('Desembocadura inválida');
+  const seen=new Set();let current=r;while(current.joins){if(seen.has(current.id))throw Error('Cuenca cíclica');seen.add(current.id);current=water.get(current.joins);if(!current)throw Error('Cuenca desconocida');}
  }
  return true;
 }
