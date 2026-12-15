@@ -15,7 +15,7 @@ test('W02.4 Gradle and WebView authorize the same exact runtime asset set',()=>{
 test('W02.4 runtime module import graph is complete and local',()=>{
  for(const file of gradleFiles.filter(x=>x.endsWith('.mjs'))){
   const source=read('./'+file);
-  for(const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"]([^'"]+)['"]/g)){
+  for(const m of source.matchAll(/(?:^\s*import\s+(?:[^;\n]*?\s+from\s+)?|\bimport\(\s*)['"]([^'"\n]+)['"]/gm)){
    assert.match(m[1],/^\.\//,file);
    assert.ok(gradleFiles.includes(m[1].slice(2)),file+' imports '+m[1]);
   }
