@@ -67,3 +67,27 @@ export function decideWorldAction(c,s,request,now){
  next.history.push(event);validateWorldSave(c,next);encodeWorldSave(c,next);
  return {nextState:next,events:[clone(event)],outcome:'applied'};
 }
+
+// Adapter contract: compareAndSwap must atomically compare exact raw bytes and
+// replace them, returning true only on durable success. No implicit migration.
+export function inspectWorldSave(c,raw){
+ if(raw===null)return {status:'absent'};
+ try{return {status:'ready',save:decodeWorldSave(c,raw)}}catch(e){return {status:'recovery',raw,error:String(e.message||e)}}
+}
+export async function commitWorldAction(c,storage,request,now){
+ const raw=await storage.read(),loaded=inspectWorldSave(c,raw);
+ if(loaded.status!=='ready')return {status:loaded.status};
+ const result=decideWorldAction(c,loaded.save,request,now);
+ if(result.outcome==='duplicate')return {status:'duplicate',save:result.nextState,events:[]};
+ const candidate=encodeWorldSave(c,result.nextState);
+ try{
+  if(await storage.compareAndSwap(raw,candidate)!==true)return {status:'conflict'};
+ }catch{return {status:'write-failed'};}
+ return {status:'committed',save:result.nextState,events:result.events};
+}
+export function importWorldSave(c,raw,existingIds){
+ const save=decodeWorldSave(c,raw);
+ if(!(existingIds instanceof Set))fail('registro de identidades requerido');
+ if(existingIds.has(save.saveId))fail('identidad existente; no sobrescribir ni renombrar historial');
+ return save;
+}
