@@ -78,11 +78,12 @@ export function mountAtlas(root){
   for(const {node:n} of markers){const yes=n.dataset.marker===id;n.setAttribute('aria-pressed',String(yes));n.firstElementChild.setAttribute('fill',yes?'#9a6834':'#22383a');n.firstElementChild.setAttribute('stroke',yes?'#ffdb98':'#e0c99d');}
   for(const b of $('atlas-places').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.place===id));
  }
- function enter(id){scope=id;camera=cameraFor(id);selected=null;scene=atlasScene(id);breadcrumbs();drawList();drawSelection();drawMap();$('atlas-up').disabled=scopeParent(id)===null;}
+ function enter(id){resetGesture();scope=id;camera=cameraFor(id);selected=null;scene=atlasScene(id);breadcrumbs();drawList();drawSelection();drawMap();$('atlas-up').disabled=scopeParent(id)===null;}
  const changeCamera=c=>{camera=c;applyCamera();};
+ function resetGesture(){const ids=[...pointers.keys()];pointers.clear();dragged=false;for(const id of ids){try{if(map.hasPointerCapture(id))map.releasePointerCapture(id);}catch{}}}
  $('atlas-up').addEventListener('click',()=>{const p=scopeParent(scope);if(p!==null)enter(p);});
  $('atlas-open').addEventListener('click',()=>{if(selected!==null)enter(selected);});
- $('atlas-reset').addEventListener('click',()=>changeCamera(cameraFor(scope)));
+ $('atlas-reset').addEventListener('click',()=>{resetGesture();changeCamera(cameraFor(scope));});
  $('atlas-minus').addEventListener('click',()=>changeCamera(zoomCamera(camera,1/1.35)));
  $('atlas-plus').addEventListener('click',()=>changeCamera(zoomCamera(camera,1.35)));
  for(const input of layerControls.querySelectorAll('input'))input.addEventListener('change',()=>{if(input.checked)layers.add(input.value);else layers.delete(input.value);drawMap();});
@@ -119,7 +120,8 @@ export function mountAtlas(root){
    changeCamera(next);
   }
  });
- const finish=e=>pointers.delete(e.pointerId);
+ const finish=e=>{pointers.delete(e.pointerId);};
+ window.addEventListener('blur',resetGesture);
  for(const name of ['pointerup','pointercancel','lostpointercapture'])map.addEventListener(name,finish);
  map.addEventListener('pointerleave',e=>{if(!map.hasPointerCapture(e.pointerId))finish(e);});
  for(const id of ['atlas-from','atlas-to'])for(const p of journeyEndpoints){const o=node('option',p.name);o.value=p.id;$(id).append(o);}
