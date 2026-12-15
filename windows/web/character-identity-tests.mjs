@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compileCharacterIdentities} from './character-identity.mjs';
+const c={characters:[{id:'npc:a',tier:'A'},{id:'npc:b',tier:'B'},{id:'npc:c',tier:'C'}],facts:[{id:'fact:test'}]};
+const make=id=>({id,history:'Una historia propia',occupation:'Artesano',personality:['Reservado','Curioso'],goals:['Aprender','Proteger su hogar'],fears:['Perder su hogar','Deudas'],values:['Familia','Libertad'],limits:['No traicionar','No robar'],voice:'Habla con precisión',knowledge:[{factId:'fact:test',source:'Archivo local',certainty:'document'}],secrets:[{id:'deuda',description:'Tiene una deuda',disclosureCondition:'Confianza suficiente'}],relationships:[]});
+const records=()=>[make('npc:a'),make('npc:b')];
+test('W04.1 complete cast compiles independently and freezes deeply',()=>{const r=records(),out=compileCharacterIdentities(c,r);r[0].goals[0]='Cambio';assert.equal(out[0].goals[0],'Aprender');assert.ok(Object.isFrozen(out[0].goals))});
+test('W04.1 rejects missing, duplicate and ambient identities',()=>{for(const r of [[make('npc:a')],[...records(),make('npc:a')],[...records(),make('npc:c')]])assert.throws(()=>compileCharacterIdentities(c,r))});
+test('W04.1 rejects incomplete principal motivation and duplicate traits',()=>{for(const goals of [[],['Solo uno'],['Igual',' igual ']]){const r=records();r[0].goals=goals;assert.throws(()=>compileCharacterIdentities(c,r))}});
+test('W04.1 rejects fabricated fact references and unsupported knowledge certainty',()=>{for(const k of [{factId:'fact:fake',source:'Archivo',certainty:'document'},{factId:'fact:test',source:'Archivo',certainty:'omniscient'}]){const r=records();r[0].knowledge=[k];assert.throws(()=>compileCharacterIdentities(c,r))}});
+test('W04.1 relationships can be asymmetric but not self-referential or unknown',()=>{const r=records();r[0].relationships=[{targetId:'npc:b',history:'Una deuda',attitude:'hostile'}];assert.equal(compileCharacterIdentities(c,r)[1].relationships.length,0);for(const targetId of ['npc:a','npc:fake']){r[0].relationships[0].targetId=targetId;assert.throws(()=>compileCharacterIdentities(c,r))}});
+test('W04.1 secrets require unique identity and disclosure conditions',()=>{const r=records();r[0].secrets[0].disclosureCondition='';assert.throws(()=>compileCharacterIdentities(c,r));r[0].secrets[0].disclosureCondition='Confianza';r[0].secrets.push({...r[0].secrets[0]});assert.throws(()=>compileCharacterIdentities(c,r))});
