@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compileCanon} from './canon.mjs';
+import {worldBible} from './world-bible.mjs';
+import {createWorldSave,validateWorldSave,encodeWorldSave,decodeWorldSave} from './world-save.mjs';
+const c=compileCanon({schemaVersion:1,canonId:'world:fixture',canonVersion:1,name:'Fixture',startEpoch:0,regions:[{id:'region:test',name:'Test',parentId:null,x:0,y:0}],locations:[{id:'place:test',name:'Test',regionId:'region:test',parentId:null,kind:'village',availability:'playable',x:0,y:0}],routes:[],species:[{id:'species:test',name:'Test'}],factions:[],characters:[],facts:[]});
+const hero={id:'hero:a',name:'Test',speciesId:'species:test',origin:{history:'Mi historia',personality:'',goal:'',appearance:'',confirmedFactIds:[]}};
+const make=(saveId='save:a')=>createWorldSave(c,{saveId,startId:'place:test',hero,now:'2026-12-15T00:00:00.000Z'});
+test('W03.1 exact genesis roundtrip',()=>{const s=make();assert.deepEqual(decodeWorldSave(c,encodeWorldSave(c,s)),s)});
+test('W03.1 independent heroes and state',()=>{const a=make(),b=make('save:b');a.hero.origin.history='Cambio';assert.equal(b.hero.origin.history,hero.origin.history);assert.notEqual(a.worldState,b.worldState);assert.notEqual(a.worldState.discoveredIds,b.worldState.discoveredIds)});
+test('W03.1 rejects incompatible identities and revisions',()=>{for(const patch of [{canonVersion:2},{saveId:'save:b'},{revision:1},{schemaVersion:2},{extra:true}])assert.throws(()=>validateWorldSave(c,{...make(),...patch}))});
+test('W03.1 rejects invented confirmed facts and unknown species',()=>{const s=make();s.hero.origin.confirmedFactIds=['fact:fake'];assert.throws(()=>validateWorldSave(c,s));s.hero.origin.confirmedFactIds=[];s.hero.speciesId='species:fake';assert.throws(()=>validateWorldSave(c,s))});
+test('W03.1 refuses non-genesis mutations until event engine',()=>{const s=make();s.worldState.tick=1;assert.throws(()=>validateWorldSave(c,s));s.worldState.tick=0;s.history.push({type:'fake'});assert.throws(()=>validateWorldSave(c,s))});
+test('W03.1 production planned locations remain blocked',()=>{assert.throws(()=>createWorldSave(worldBible.canon,{saveId:'save:a',startId:'place:valdoria-villa',hero,now:'2026-12-15T00:00:00.000Z'}),/no jugable/)});
+test('W03.1 rejects malformed oversized and invalid timestamps',()=>{assert.throws(()=>decodeWorldSave(c,'{'));assert.throws(()=>decodeWorldSave(c,' '.repeat(2000001)));const s=make();s.createdAt='2026-02-30T00:00:00.000Z';assert.throws(()=>validateWorldSave(c,s))});
