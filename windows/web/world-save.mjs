@@ -5,6 +5,7 @@ const str=(s,n,empty=false)=>typeof s==='string'&&s.length<=n&&(empty||s.trim().
 const id=s=>str(s,160)&&/^[a-zA-Z0-9][a-zA-Z0-9:_-]*$/.test(s);
 const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
 const MAX=2000000;
+function equal(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a);return k.length===Object.keys(b).length&&k.every(x=>Object.hasOwn(b,x)&&equal(a[x],b[x]))}
 function clone(o){const s=JSON.stringify(o);if(typeof s!=='string'||new TextEncoder().encode(s).length>MAX)fail('tamaño inválido');return JSON.parse(s)}
 function heroCheck(c,h){
  exact(h,['id','name','speciesId','origin']);
@@ -19,9 +20,23 @@ export function validateWorldSave(c,s){
  if(s.format!=='aegiron.world'||s.schemaVersion!==1||s.canonId!==c.canonId||s.canonVersion!==c.canonVersion||!id(s.saveId))fail('identidad incompatible');
  heroCheck(c,s.hero);validateWorldState(c,s.worldState);
  if(s.worldState.saveId!==s.saveId||s.revision!==s.worldState.revision)fail('identidad o revisión divergente');
- // W03.1 accepts genesis only. W03.2 will define validated event transitions.
- if(s.revision!==0||s.worldState.tick!==0||!Array.isArray(s.history)||s.history.length!==0||Object.keys(s.worldState.npcOverrides).length||Object.keys(s.worldState.factionOverrides).length||s.worldState.discoveredIds.length!==1)fail('estado no inicial; requiere motor de eventos');
- if(!date(s.createdAt)||!date(s.updatedAt)||s.createdAt!==s.updatedAt)fail('fecha inicial inválida');
+ if(!date(s.createdAt)||!date(s.updatedAt)||s.updatedAt<s.createdAt)fail('fecha inválida');
+ if(!Array.isArray(s.history)||s.history.length>10000||s.revision!==s.history.length)fail('historial incompatible');
+ const initial=s.history.length?s.history[0]?.payload?.fromId:s.worldState.locationId;
+ const replay=createWorldState(c,s.saveId,initial),seen=new Set();
+ let time=s.createdAt;
+ for(const e of s.history){
+  exact(e,['id','seq','tick','type','actorId','targetIds','causeActionId','payload']);
+  exact(e.payload,['fromId','routeId','at']);
+  if(e.type!=='travel' || e.actorId!==s.hero.id || !id(e.causeActionId)||seen.has(e.causeActionId)||e.id!==s.saveId+':event:'+e.seq||e.seq!==replay.revision+1||!Array.isArray(e.targetIds)||e.targetIds.length!==1||e.payload.fromId!==replay.locationId||!date(e.payload.at)||e.payload.at<time)fail('evento inválido');
+  const route=c.routes.find(r=>r.id===e.payload.routeId),to=e.targetIds[0];
+  if(!route||!((route.fromId===replay.locationId&&route.toId===to)||(route.bidirectional&&route.toId===replay.locationId&&route.fromId===to)))fail('ruta inválida');
+  replay.tick+=route.cost;replay.revision++;replay.locationId=to;
+  if(!replay.discoveredIds.includes(to))replay.discoveredIds.push(to);
+  if(e.tick!==replay.tick)fail('reloj divergente');
+  seen.add(e.causeActionId);time=e.payload.at;
+ }
+ if(time!==s.updatedAt||!equal(replay,s.worldState))fail('estado no reproducible');
  return true;
 }
 export function createWorldSave(c,{saveId,startId,hero,now}){
@@ -30,3 +45,25 @@ export function createWorldSave(c,{saveId,startId,hero,now}){
 }
 export function encodeWorldSave(c,s){validateWorldSave(c,s);const copy=clone(s);validateWorldSave(c,copy);return JSON.stringify(copy)}
 export function decodeWorldSave(c,raw){if(typeof raw!=='string'||new TextEncoder().encode(raw).length>MAX)fail('tamaño inválido');const s=JSON.parse(raw);validateWorldSave(c,s);return s}
+
+ // Pure transaction: caller must persist the returned candidate before displaying success.
+export function decideWorldAction(c,s,request,now){
+ validateWorldSave(c,s);
+ exact(request,['actionId','actorId','targetIds','params','expectedRevision']);
+ exact(request.params,['type','routeId']);
+ if(!id(request.actionId)||request.actorId!==s.hero.id||request.params.type!=='travel'||!Array.isArray(request.targetIds)||request.targetIds.length!==1||!Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<0)fail('acción inválida');
+ const previous=s.history.find(e=>e.causeActionId===request.actionId);
+ if(previous){
+  if(previous.actorId!==request.actorId||previous.targetIds[0]!==request.targetIds[0]||previous.payload.routeId!==request.params.routeId||previous.seq-1!==request.expectedRevision)fail('ID de acción reutilizado');
+  return {nextState:clone(s),events:[],outcome:'duplicate'};
+ }
+ if(request.expectedRevision!==s.revision)fail('revisión obsoleta');
+ if(!date(now)||now<s.updatedAt)fail('fecha inválida');
+ const next=clone(s),w=next.worldState,to=request.targetIds[0],route=c.routes.find(r=>r.id===request.params.routeId);
+ if(!route||!((route.fromId===w.locationId&&route.toId===to)||(route.bidirectional&&route.toId===w.locationId&&route.fromId===to)))fail('ruta inválida');
+ const fromId=w.locationId;w.tick+=route.cost;w.revision++;w.locationId=to;if(!w.discoveredIds.includes(to))w.discoveredIds.push(to);
+ next.revision=w.revision;next.updatedAt=now;
+ const event={id:s.saveId+':event:'+w.revision,seq:w.revision,tick:w.tick,type:'travel',actorId:request.actorId,targetIds:[to],causeActionId:request.actionId,payload:{fromId,routeId:route.id,at:now}};
+ next.history.push(event);validateWorldSave(c,next);encodeWorldSave(c,next);
+ return {nextState:next,events:[clone(event)],outcome:'applied'};
+}
