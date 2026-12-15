@@ -113,8 +113,8 @@ jobs:
         run: |
           apk="$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/cloud-apk-contents.txt"
-          if grep -Eq '^lib/[^/]+/libaegiron_(jni|sd[^/]*)\.so$|\.gguf$|^assets/(tests\.mjs|rpg2-tests\.mjs|persistence-tests\.mjs|ui-smoke\.cjs|rebirth\.mjs)$' "$RUNNER_TEMP/cloud-apk-contents.txt"; then echo "::error::Unexpected legacy payload in cloud APK"; exit 1; fi
-          for f in index.html app.mjs engine.mjs creator.mjs play.mjs chronicle.mjs living.mjs social.mjs society.mjs civilization.mjs intelligence.mjs legends.mjs immersion.mjs destiny.mjs freedom.mjs visual.mjs story.mjs roleplay.mjs encounters.mjs rpg2.mjs persistence.mjs style.css; do grep -Fx "assets/$f" "$RUNNER_TEMP/cloud-apk-contents.txt"; done
+          if grep -Eq '^lib/[^/]+/libaegiron_(jni|sd[^/]*)\.so$|\.gguf$|^assets/(tests\.mjs|rpg2-tests\.mjs|persistence-tests\.mjs|play\.mjs|living\.mjs|social\.mjs|society\.mjs|civilization\.mjs|intelligence\.mjs|legends\.mjs|destiny\.mjs|freedom\.mjs|story\.mjs|roleplay\.mjs|encounters\.mjs|ui-smoke\.cjs|rebirth\.mjs)$' "$RUNNER_TEMP/cloud-apk-contents.txt"; then echo "::error::Unexpected legacy payload in cloud APK"; exit 1; fi
+          for f in index.html style.css app.mjs engine.mjs creator.mjs chronicle.mjs immersion.mjs visual.mjs rpg2.mjs persistence.mjs; do grep -Fx "assets/$f" "$RUNNER_TEMP/cloud-apk-contents.txt"; done
           size="$(stat -c%s "$apk")"
           echo "Cloud APK size: $size bytes"
           sha256sum "$RUNNER_TEMP/aegiron-dist/AEGIRON-$AEGIRON_CODE.apk" > "$RUNNER_TEMP/aegiron-dist/SHA256.txt"
