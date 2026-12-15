@@ -107,3 +107,16 @@ body[data-light=true] .rpg-dialog,body[data-light=true] .sheet-tile,body[data-li
 .tactical-grid .tactical-cell[data-kind=rough]{background:#675044;color:#fff}.mastery-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.mastery-actions small{grid-column:1/-1}.mastery-actions button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 
 .npc-life{display:grid;gap:6px;margin:10px 0;padding:10px;border:1px solid var(--accent);border-radius:10px;overflow-wrap:anywhere}.npc-life p{margin:0}.npc-life small{display:block;line-height:1.35}
+
+/* RPG 2.0: contextual action surface, independent of legacy chat layout. */
+body[data-view="rpg2"] .header-resources{visibility:hidden}
+.rpg2-panel{max-width:850px;margin:auto;padding-bottom:2rem}
+#rpg2content{display:grid;gap:12px}
+.rpg2-hero,.rpg2-scene,.rpg2-result,.rpg2-action-group,.rpg2-contact,.rpg2-history{border:1px solid rgba(174,142,85,.35);border-radius:12px;padding:14px;background:rgba(91,73,42,.09);min-width:0}
+.rpg2-hero{display:grid;gap:4px}.rpg2-hero strong{font-size:1.15rem}
+.rpg2-scene{background:linear-gradient(150deg,rgba(119,88,39,.20),rgba(16,25,30,.18))}
+.rpg2-scene h3{font-size:1.4rem;margin:.4rem 0}
+.rpg2-contacts{display:grid;gap:8px}.rpg2-contact summary,.rpg2-history summary{cursor:pointer;font-weight:600;padding:6px 0}
+.rpg2-choice{display:block;width:100%;text-align:left;min-height:48px;margin:8px 0;white-space:normal;border-radius:8px;padding:12px}
+.rpg2-result p,.rpg2-scene p{line-height:1.55}
+#rpg2status{min-height:1.2em}
