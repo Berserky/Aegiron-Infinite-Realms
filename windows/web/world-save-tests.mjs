@@ -33,3 +33,31 @@ test('W03.3 CAS conflict never overwrites newer save',async()=>{const raw=encode
 test('W03.3 malformed and legacy bytes retained without write',async()=>{for(const raw of ['{','{"format":"aegiron.campaign","version":2}']){const st=storageFor(raw);assert.equal(inspectWorldSave(travelCanon,raw).raw,raw);assert.equal((await commitWorldAction(travelCanon,st,req,now)).status,'recovery');assert.equal(st.writes,0)}});
 test('W03.3 absent storage never creates implicit campaign',async()=>{const st=storageFor(null);assert.equal((await commitWorldAction(travelCanon,st,req,now)).status,'absent');assert.equal(st.writes,0)});
 test('W03.3 import preserves identity and rejects collisions and versions',()=>{const s=go(start()).nextState,raw=encodeWorldSave(travelCanon,s);assert.deepEqual(importWorldSave(travelCanon,raw,new Set()),s);assert.throws(()=>importWorldSave(travelCanon,raw,new Set([s.saveId])));assert.throws(()=>importWorldSave(travelCanon,JSON.stringify({...s,schemaVersion:2}),new Set()))});
+
+test('W03.4 two campaigns diverge across persistent reloads without changing canon',async()=>{
+ const before=JSON.stringify(travelCanon),a=storageFor(encodeWorldSave(travelCanon,start()));
+ const b=storageFor(encodeWorldSave(travelCanon,createWorldSave(travelCanon,{saveId:'save:b',startId:'place:test',hero:{...hero,id:'hero:b'},now:'2026-12-15T00:00:00.000Z'})));
+ const originalB=b.raw;
+ assert.equal((await commitWorldAction(travelCanon,a,req,now)).status,'committed');
+ assert.equal(b.raw,originalB);
+ const reloaded=storageFor(a.raw);
+ assert.equal((await commitWorldAction(travelCanon,reloaded,{...req,actionId:'action:return',targetIds:['place:test'],expectedRevision:1},now)).status,'committed');
+ const sa=decodeWorldSave(travelCanon,reloaded.raw),sb=decodeWorldSave(travelCanon,b.raw);
+ assert.equal(sa.revision,2);assert.equal(sb.revision,0);assert.equal(sa.worldState.tick,6);assert.equal(sb.worldState.tick,0);
+ assert.deepEqual(sa.worldState.discoveredIds,['place:test','place:other']);assert.deepEqual(sb.worldState.discoveredIds,['place:test']);
+ assert.equal(JSON.stringify(travelCanon),before);
+});
+test('W03.4 concurrent decisions at same revision have exactly one durable winner',async()=>{
+ const st=storageFor(encodeWorldSave(travelCanon,start()));
+ const results=await Promise.all([commitWorldAction(travelCanon,st,req,now),commitWorldAction(travelCanon,st,{...req,actionId:'action:other'},now)]);
+ assert.deepEqual(results.map(r=>r.status).sort(),['committed','conflict']);
+ assert.equal(decodeWorldSave(travelCanon,st.raw).history.length,1);
+});
+test('W03.4 retry after failed storage operation commits exactly once',async()=>{
+ const raw=encodeWorldSave(travelCanon,start()),bad=storageFor(raw,'fail');
+ assert.equal((await commitWorldAction(travelCanon,bad,req,now)).status,'write-failed');
+ const good=storageFor(bad.raw);
+ assert.equal((await commitWorldAction(travelCanon,good,req,now)).status,'committed');
+ assert.equal((await commitWorldAction(travelCanon,good,req,now)).status,'duplicate');
+ assert.equal(decodeWorldSave(travelCanon,good.raw).history.length,1);
+});
