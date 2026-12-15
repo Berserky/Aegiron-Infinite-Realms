@@ -1,0 +1,12 @@
+{
+  "editorialVersion": "1.0.0",
+  "canonId": "world:avarthia",
+  "hashAlgorithm": "git-blob-sha1",
+  "files": {
+    "canon.mjs": "44b86d9211afce397734d8671a651fddd89decb7",
+    "world-bible.mjs": "138a08518de9d3260e15453c7037625d4e666b6c",
+    "world-geography.mjs": "3abf2f083d50228e3d8fa2fe00cdad7ff4233535",
+    "world-institutions.mjs": "471a5141ea585e8777ac5858feca33752aa7b4de",
+    "world-nature.mjs": "4b6faa18382a926640b4f4750a7a6cb234dd6e64"
+  }
+}
