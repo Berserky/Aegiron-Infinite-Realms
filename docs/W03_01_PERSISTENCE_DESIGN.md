@@ -1,0 +1,10 @@
+# W03.1 — World Identity & Persistence
+Baseline: build #194, 271/271, integrated atlas and signed Android verified. Physical device QA pending.
+## Design candidate
+Separate immutable worldBible.canon from each campaign's mutable state. Never infer pilot discoveries or character history as canonical facts. Existing pilot saves remain readable and unchanged.
+World envelope: format aegiron.world, schemaVersion 1, canonId, canonVersion, saveId, revision, hero, worldState, history, createdAt, updatedAt. Validate exact schema, references, bounded sizes, revision consistency and JSON roundtrip. Hero origin contains user assertions separately from confirmed world facts and rumors.
+World state: tick, locationId, discoveredIds, npcOverrides, factionOverrides; future relationships, quests and commitments require explicit schema extensions. Planned locations cannot become playable merely by importing a save. No playable canonical starting point currently exists; test fixtures must remain separate from production canon.
+Action transaction: actionId, actorId, targetIds, params, expectedRevision; result nextState, events, outcome. Validate against current revision, reject stale or duplicate requests, persist atomically before UI confirmation. Events carry stable ID, sequence, tick, type, actorId, targetIds, causeActionId, payload. Event types and payloads must be allowlisted by implemented mechanics. No arbitrary AI mutations.
+## Increment gates
+W03.1 design and strict envelope implementation; W03.2 transactional event history and idempotence; W03.3 recovery, export/import and explicit legacy migration policy; W03.4 integration and independent-save QA. Exact numbering provisional.
+Acceptance: two independent fixture saves, unchanged canon, invalid references rejected, failed write leaves prior state, replay does not duplicate effects, export/import lossless, old saves untouched. No production travel or new campaign activation until playable canonical content exists. No stable publication.
