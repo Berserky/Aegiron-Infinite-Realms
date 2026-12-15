@@ -17,6 +17,8 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   await page.addInitScript(()=>{localStorage.setItem('qa-atlas-state','unchanged');window.qaCalls=0;window.AndroidGame=new Proxy({}, {get(){window.qaCalls++;throw Error('Unexpected native bridge');}});});
   await page.goto(base+'/atlas-preview.html');await page.locator('[data-marker="region:val"]').waitFor();
   const map=page.locator('#atlas-map'),box=()=>map.getAttribute('viewBox');
+  const waitBox=expected=>page.waitForFunction(v=>document.getElementById('atlas-map').getAttribute('viewBox')===v,expected,{timeout:5000});
+  const waitCount=(selector,count)=>page.waitForFunction(({selector,count})=>document.querySelectorAll(selector).length===count,{selector,count},{timeout:5000});
   assert.equal(await page.locator('[data-marker]').count(),6);assert.equal(await page.locator('[data-connection]').count(),34);
   const initial=await box();await page.locator('#atlas-plus').tap();assert.notEqual(await box(),initial);
   // Real multi-touch input through Chromium mobile emulation.
@@ -31,28 +33,31 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   const beforePan=await box();
   await touch('touchStart',[[cx,cy]]);await touch('touchMove',[[cx+42,cy+30]]);await touch('touchEnd',[]);
   assert.notEqual(await box(),beforePan,'drag must pan');
-  await page.locator('#atlas-reset').tap();assert.equal(await box(),initial);
+  await cdp.detach(); // release the explicit touch injection session before Playwright control taps
+  await page.locator('#atlas-reset').tap();await waitBox(initial);assert.equal(await box(),initial);
+  await page.locator('#atlas-plus').tap();await page.waitForFunction(v=>document.getElementById('atlas-map').getAttribute('viewBox')!==v,initial,{timeout:5000});
+  await page.locator('#atlas-reset').tap();await waitBox(initial);
   await page.locator('#atlas-layers input[value="routes"]').uncheck();assert.equal(await page.locator('[data-layer="routes"]').getAttribute('display'),'none');
   await page.locator('#atlas-layers input[value="routes"]').check();
   const out=process.env.QA_SCREEN_DIR||path.join(root,'qa-screens');fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:path.join(out,'04-atlas-world.png'),fullPage:true});
-  await page.locator('[data-marker="region:val"] circle').tap();
+  await page.locator('[data-marker="region:val"] circle').tap();await page.locator('#atlas-selection strong').filter({hasText:'Valdoria'}).waitFor();
   assert.match(await page.locator('#atlas-selection').innerText(),/Valdoria/);
-  await page.locator('#atlas-open').tap();assert.equal(await page.locator('[data-marker]').count(),7);
+  await page.locator('#atlas-open').tap();await waitCount('[data-marker]',7);assert.equal(await page.locator('[data-marker]').count(),7);
   assert.equal(await page.locator('[data-marker="place:ultima-lumbre"]').count(),0);
   await page.screenshot({path:path.join(out,'05-atlas-valdoria.png'),fullPage:true});
-  await page.locator('[data-place="place:valdoria-villa"]').tap();await page.locator('#atlas-open').tap();
+  await page.locator('[data-place="place:valdoria-villa"]').tap();await page.locator('#atlas-selection strong').filter({hasText:'Villa de Valdoria'}).waitFor();await page.locator('#atlas-open').tap();await waitCount('[data-marker]',1);
   assert.equal(await page.locator('[data-marker]').count(),1);assert.match(await page.locator('#atlas-scale').innerText(),/sin escala/);
-  await page.locator('[data-place="place:ultima-lumbre"]').tap();await page.locator('#atlas-open').tap();
+  await page.locator('[data-place="place:ultima-lumbre"]').tap();await page.locator('#atlas-selection strong').filter({hasText:'La Última Lumbre'}).waitFor();await page.locator('#atlas-open').tap();await waitCount('[data-marker]',0);
   assert.match(await page.locator('#atlas-breadcrumb').innerText(),/Villa de Valdoria \/ La Última Lumbre/);
   assert.equal(await page.locator('[data-marker]').count(),0);
-  await page.locator('#atlas-up').tap();assert.equal(await page.locator('[data-marker]').count(),1);
-  await page.locator('#atlas-plan').tap();
+  await page.locator('#atlas-up').tap();await waitCount('[data-marker]',1);assert.equal(await page.locator('[data-marker]').count(),1);
+  await page.locator('#atlas-plan').tap();await page.getByText('Estimación · Viaje no habilitado',{exact:true}).waitFor();
   assert.match(await page.locator('#atlas-itinerary').innerText(),/Viaje no habilitado/);
   assert.ok(await page.locator('[data-highlight]').count()>0);assert.equal(await page.locator('[data-marker]').count(),6);
   await page.screenshot({path:path.join(out,'06-atlas-journey.png'),fullPage:true});
   await page.locator('#atlas-from').selectOption('place:paso-tres-dientes');await page.locator('#atlas-to').selectOption('place:puente-guardia');
-  await page.locator('#atlas-season').selectOption('winter');await page.locator('#atlas-plan').tap();
+  await page.locator('#atlas-season').selectOption('winter');await page.locator('#atlas-plan').tap();await page.getByText('Sin conexión prevista con estos filtros.',{exact:true}).waitFor();
   assert.match(await page.locator('#atlas-itinerary').innerText(),/Sin conexión prevista/);
   assert.equal(await page.locator('[data-highlight]').count(),0);
   assert.equal(await page.evaluate(()=>localStorage.getItem('qa-atlas-state')),'unchanged');assert.equal(await page.evaluate(()=>window.qaCalls),0);
