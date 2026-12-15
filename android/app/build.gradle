@@ -13,7 +13,7 @@ android {
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 tasks.register('syncCloudAssets', Sync) {
- from('../../windows/web') { include 'index.html','style.css','app.mjs','engine.mjs','creator.mjs','play.mjs','chronicle.mjs','living.mjs','social.mjs','society.mjs','civilization.mjs','intelligence.mjs','legends.mjs','immersion.mjs','destiny.mjs','freedom.mjs','visual.mjs','story.mjs','roleplay.mjs','encounters.mjs','rpg2.mjs','persistence.mjs' }
+ from('../../windows/web') { include 'index.html','style.css','app.mjs','engine.mjs','creator.mjs','chronicle.mjs','immersion.mjs','visual.mjs','rpg2.mjs','persistence.mjs' }
  into layout.buildDirectory.dir('generated/cloudAssets')
 }
 tasks.named('preBuild').configure { dependsOn 'syncCloudAssets' }
