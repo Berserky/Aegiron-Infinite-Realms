@@ -23,7 +23,7 @@ const freightKinds=['dispatch','arrive','delay','loss'];
 export function emptyEconomicDay(tick){return {tick,productionFactors:[],freight:[]}}
 function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
 function validateFrame(f,r){
- if(!exact(f,frameKeys)||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
+ if(!(exact(f,frameKeys)||exact(f,[...frameKeys,'purchases']))||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
  const seen=new Set();
  for(const x of f.productionFactors){
   if(!exact(x,['regionId','percent'])||!profiles.has(x.regionId)||seen.has(x.regionId)||!int(x.percent,0,100))fail('factor de producción inválido');
@@ -31,8 +31,20 @@ function validateFrame(f,r){
  }
  for(const x of f.freight)if(!exact(x,['kind','payload','evidenceId'])||!freightKinds.includes(x.kind)||typeof x.evidenceId!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,110}$/.test(x.evidenceId))fail('transporte sin evidencia');
 }
+function applyPlayerPurchases(r,purchases,endTick){
+ if(!Array.isArray(purchases)||purchases.length>96||!int(endTick,r.tick,r.tick+DAY))fail('compras del día inválidas');
+ let last=r.tick;
+ for(const x of purchases){
+  if(!exact(x,['tick','payload','evidenceId'])||!int(x.tick,last,endTick)||x.tick<=r.tick||typeof x.evidenceId!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,85}$/.test(x.evidenceId))fail('compra sin evidencia o reloj inválido');
+  const seq=r.markets.revision+1;
+  r.markets=appendMarketEvent(r.markets,{id:'sim-econ:'+seq,seq,tick:x.tick,kind:'player-purchase',payload:x.payload,evidenceId:x.evidenceId},r.markets.revision).nextState;
+  last=x.tick;
+ }
+}
 function apply(r,f){
  validateFrame(f,r);const tick=f.tick,report=[];
+ // Intraday purchases settle before closing production, freight and consumption.
+ if(Object.hasOwn(f,'purchases'))applyPlayerPurchases(r,f.purchases,tick);
  function event(kind,payload,evidenceId){
   const seq=r.markets.revision+1;
   r.markets=appendMarketEvent(r.markets,{id:'sim-econ:'+seq,seq,tick,kind,payload,evidenceId:evidenceId??'sim-econ-proof:'+seq},r.markets.revision).nextState;
@@ -85,4 +97,12 @@ export function advanceEconomicSimulation(s,frames,expectedRevision){
 export function economicSimulationView(s){
  const r=replay(s);
  return freeze({tick:r.tick,days:r.days,regions:r.days.at(-1)?.regions??[],markets:dynamicMarketView(r.markets,r.tick)});
+}
+
+// Projection of the open day. Never persists separately from the authoritative gameplay journal.
+export function economicOpenDayView(s,purchases,tick){
+ const r=replay(s);
+ if(!int(tick,r.tick,r.tick+DAY-1))fail('reloj intradía inválido');
+ applyPlayerPurchases(r,purchases,tick);
+ return dynamicMarketView(r.markets,tick);
 }

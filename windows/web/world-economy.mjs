@@ -22,6 +22,8 @@ export const commodities=freeze([
  {id:'water',name:'Agua',unit:'barril',baseCopper:5}
 ]);
 const goods=new Map(commodities.map(g=>[g.id,g]));
+// Explicit provisional starting endowment; allocated once on the first settled purchase.
+export const playerStartingCopper=100;
 const regionalCaps=freeze({
  'region:val':{grain:30,wood:12},'region:khar':{metal:16},
  'region:leth':{wood:18},'region:sar':{salt:20,fish:15},
@@ -40,18 +42,19 @@ const fields={
  consume:['accountId','commodityId','quantity'],
  transfer:['fromId','toId','commodityId','quantity'],
  trade:['sellerId','buyerId','commodityId','quantity','unitCopper'],
+ 'player-trade':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
  arrive:['shipmentId'],
  delay:['shipmentId','minutes'],
  loss:['shipmentId','quantity']
 };
-function account(rows,key){const a=rows.get(key);if(!a)fail('cuenta desconocida');return a;}
+function account(rows,key){const a=rows.get(key);if(!a||a.kind==='player')fail('cuenta desconocida o no autorizada');return a;}
 function change(a,g,n){const v=a.stock[g]+n;if(!int(v,0,STOCK))fail('existencias insuficientes o límite');a.stock[g]=v;}
 function cash(a,n){const v=a.copper+n;if(!int(v,0,COINS))fail('fondos insuficientes o límite');a.copper=v;}
 function replay(s){
  if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>3000||s.revision!==s.events.length)fail('estado incompatible');
  const rows=new Map(economicAccounts.map(a=>[a.id,clone(a)])),seen=new Set(),proofs=new Set(),produced=new Map(),shortages=[],shipments=new Map();
- let last=s.startTick,seq=0;
+ let last=s.startTick,seq=0,player=null;
  for(const e of s.events){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX)||!Object.hasOwn(fields,e.kind)||!exact(e.payload,fields[e.kind]))fail('evento inválido');
   const p=e.payload,g=p.commodityId,q=p.quantity;
@@ -78,7 +81,18 @@ function replay(s){
     if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;}
    }
   }else if(!goods.has(g)||!int(q,1,STOCK))fail('mercancía o cantidad inválida');
-  else if(e.kind==='produce'){
+  else if(e.kind==='player-trade'){
+   const seller=account(rows,p.sellerId);
+   if(seller.kind!=='market'||seller.placeId!==p.placeId||typeof p.buyerId!=='string'||!/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(p.buyerId)||!int(p.unitCopper,1,10000))fail('compra del héroe inválida');
+   if(!player){
+    player={id:p.buyerId,placeId:p.placeId,regionId:seller.regionId,kind:'player',ownerId:p.buyerId,copper:playerStartingCopper,stock:Object.fromEntries(commodities.map(c=>[c.id,0]))};
+    rows.set(player.id,player);
+   }
+   if(player.id!==p.buyerId||player.placeId!==p.placeId)fail('héroe o mercado incompatible');
+   const total=q*p.unitCopper;
+   if(seller.stock[g]<q||player.copper<total||seller.copper+total>COINS||player.stock[g]+q>STOCK)fail('operación sin respaldo');
+   change(seller,g,-q);change(player,g,q);cash(player,-total);cash(seller,total);
+  }else if(e.kind==='produce'){
    const a=account(rows,p.accountId),cap=regionalCaps[a.regionId]?.[g],k=a.regionId+'|'+g+'|'+Math.floor(e.tick/DAY);
    if(a.kind!=='market'||!cap||(produced.get(k)??0)+q>cap)fail('producción regional no autorizada o excedida');
    change(a,g,q);produced.set(k,(produced.get(k)??0)+q);

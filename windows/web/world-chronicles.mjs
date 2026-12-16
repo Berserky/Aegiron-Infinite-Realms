@@ -41,6 +41,12 @@ export function buildChronicle(s,economy,institutions,consequences){
    const origin=economy.markets.economy.accounts.find(a=>a.id===sh.fromId);
    add(record('freight:'+x.evidenceId,d.tick,'freight',x.kind,x.kind==='dispatch'?origin.regionId:x.kind==='arrive'?destination.regionId:null,[],[],[],{shipmentId:sh.shipmentId,commodityId:sh.commodityId,action:clone(x.payload),evidenceId:x.evidenceId}));
   }
+  for(const x of d.economy.purchases??[]){
+   const receipt=economy.markets.receipts.find(y=>y.evidenceId===x.evidenceId);
+   if(!receipt)fail('compra sin recibo');
+   const regionId=places.get(receipt.placeId)?.regionId??null;
+   add(record('purchase:'+x.evidenceId,x.tick,'commerce','player-purchase',regionId,[receipt.buyerId],[],[],{marketId:receipt.sellerId,commodityId:receipt.commodityId,quantity:receipt.quantity,unitCopper:receipt.unitCopper,totalCopper:receipt.totalCopper}));
+  }
   for(const x of d.institutions){
    const p=x.payload;
    // Never infer a historical region from a faction's later seat or from a final snapshot.

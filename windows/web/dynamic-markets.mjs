@@ -28,7 +28,7 @@ function quote(economy,marketId,commodityId,tick,view){
  for(const e of recent){
   const p=e.payload;
   if(e.kind==='consume'&&accounts.get(p.accountId)?.regionId===market.regionId)demand+=p.quantity;
-  if(e.kind==='trade'&&p.sellerId===marketId)demand+=p.quantity;
+  if(['trade','player-trade'].includes(e.kind)&&p.sellerId===marketId)demand+=p.quantity;
  }
  const pressure=clamp(Math.floor(demand*100/target),0,100);
  const inventoryFactor=clamp(200-Math.floor(stock*100/target),50,300);
@@ -54,6 +54,13 @@ function replay(s){
    // The ledger validates cash, inventory and co-location; caller cannot choose the settlement price.
    kind='trade';payload={sellerId:p.marketId,buyerId:p.buyerId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.unitCopper};
    receipts.push({eventId:e.id,tick:e.tick,...payload,totalCopper:p.quantity*q.unitCopper});
+  }else if(e.kind==='player-purchase'){
+   const p=e.payload;
+   if(!exact(p,['marketId','heroId','placeId','commodityId','quantity','maxUnitCopper'])||!int(p.quantity,1,20)||!int(p.maxUnitCopper,1,10000)||marketById.get(p.marketId)?.placeId!==p.placeId)fail('compra del héroe inválida');
+   const q=quote(economy,p.marketId,p.commodityId,e.tick);
+   if(q.unitCopper>p.maxUnitCopper||q.stock<p.quantity)fail('cotización no disponible');
+   kind='player-trade';payload={sellerId:p.marketId,buyerId:p.heroId,placeId:p.placeId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.unitCopper};
+   receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.unitCopper});
   }else fail('transición desconocida');
   economy=appendEconomicEvent(economy,{id:e.id,seq:economy.revision+1,tick:e.tick,kind,payload,evidenceId:e.evidenceId},economy.revision).nextState;
   seen.add(e.id);proofs.add(e.evidenceId);last=e.tick;

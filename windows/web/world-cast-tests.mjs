@@ -981,3 +981,63 @@ test('W08.5 social: action ending exactly at closing hour is filed only once in 
  assert.equal(v.chronicle.filter(x=>x.category==='social').length,1);
  assert.equal(v.chronicle.find(x=>x.category==='social').tick,840);
 });
+
+import {gameplayMarketView} from './gameplay-session.mjs';
+const localMarketPlace='place:vado-albor';
+const buyGrain=(quantity=5,maxUnitCopper=8)=>({kind:'market-buy',commodityId:'grain',quantity,maxUnitCopper});
+async function marketSession(){
+ const storage=usStorage(),r=await startGameplaySession(storage,usIdentity,localMarketPlace);
+ assert.equal(r.status,'committed');return {storage,session:r.session};
+}
+test('W08.5 economy: a local purchase settles actual stock, copper and dynamic price at once',async()=>{
+ const {storage,session}=await marketSession(),before=gameplayMarketView(session,usIdentity);
+ assert.equal(before.wallet.copper,100);assert.equal(before.quotes.find(x=>x.commodityId==='grain').stock,60);
+ const r=await commitGameplaySession(storage,usIdentity,buyGrain(),0);
+ assert.equal(r.status,'committed');
+ const after=gameplayMarketView(r.session,usIdentity);
+ assert.equal(after.tick,15);assert.equal(after.wallet.copper,80);assert.equal(after.wallet.stock.grain,5);
+ assert.equal(after.quotes.find(x=>x.commodityId==='grain').stock,55);
+ assert.ok(after.quotes.find(x=>x.commodityId==='grain').unitCopper>before.quotes.find(x=>x.commodityId==='grain').unitCopper);
+ assert.equal(after.receipts[0].totalCopper,20);
+ assert.equal(gameplayConfirmedWorld(r.session,usIdentity).revision,0);
+});
+test('W08.5 economy: insufficient funds, stale price, false location and caller-controlled prices are rejected atomically',async()=>{
+ const {storage}=await marketSession(),raw=await storage.read();
+ for(const a of [buyGrain(1,1),{...buyGrain(),commodityId:'metal',quantity:20},{...buyGrain(),unitCopper:1},{...buyGrain(),quantity:21},{...buyGrain(),commodityId:'fake'}])await assert.rejects(commitGameplaySession(storage,usIdentity,a,0));
+ assert.equal(await storage.read(),raw);
+ const other=usStorage();await startGameplaySession(other,usIdentity,clockPlace);
+ await assert.rejects(commitGameplaySession(other,usIdentity,buyGrain(),0),/compra local/);
+});
+test('W08.5 economy: purchases survive reload, alter the confirmed market and appear once in the chronicle',async()=>{
+ const {storage}=await marketSession();await commitGameplaySession(storage,usIdentity,buyGrain(),0);
+ let r;for(let i=1;i<=3;i++)r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},i);
+ const view=gameplayMarketView(r.session,usIdentity),world=gameplayConfirmedWorld(r.session,usIdentity),v=unifiedWorldView(world);
+ assert.equal(world.revision,1);assert.equal(view.wallet.copper,80);assert.equal(view.wallet.stock.grain,5);
+ assert.equal(v.economy.markets.economy.accounts.find(x=>x.id==='market:val').stock.grain,79);
+ assert.equal(v.economy.markets.economy.totalCopper,18100);
+ assert.equal(v.chronicle.filter(x=>x.category==='commerce').length,1);
+ assert.equal(v.chronicle.find(x=>x.category==='commerce').tick,15);
+ assert.equal(v.chronicle.find(x=>x.category==='commerce').details.totalCopper,20);
+ const load=await inspectGameplaySession(await storage.read(),usIdentity);
+ assert.deepEqual(gameplayMarketView(load.session,usIdentity),view);
+});
+test('W08.5 economy: retry is idempotent and a divergent cart conflicts',async()=>{
+ const {storage}=await marketSession();await commitGameplaySession(storage,usIdentity,buyGrain(),0);const raw=await storage.read();
+ assert.equal((await commitGameplaySession(storage,usIdentity,buyGrain(),0)).status,'duplicate');
+ assert.equal((await commitGameplaySession(storage,usIdentity,buyGrain(4),0)).status,'conflict');
+ assert.equal((await commitGameplaySession(storage,usIdentity,buyGrain(5,9),0)).status,'conflict');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 economy: recovery restores cash, purchased inventory and market together',async()=>{
+ const {storage}=await marketSession();await commitGameplaySession(storage,usIdentity,buyGrain(),0);
+ const damaged=JSON.parse(await storage.read());damaged.primary='bad';storage.replace(JSON.stringify(damaged));const raw=await storage.read();
+ const r=await recoverGameplaySession(storage,usIdentity,0,raw);assert.equal(r.status,'committed');
+ const v=gameplayMarketView(r.session,usIdentity);assert.equal(v.tick,0);assert.equal(v.wallet.copper,100);assert.equal(v.wallet.stock.grain,0);assert.equal(v.receipts.length,0);assert.equal(v.quotes.find(q=>q.commodityId==='grain').stock,60);
+});
+test('W08.5 economy: foreign heroes and reused evidence are rejected by the unified world',()=>{
+ const d=emptyWorldDay(1440);d.economy.purchases=[{tick:15,evidenceId:'verified:commerce-test',payload:{marketId:'market:val',heroId:'hero:other',placeId:localMarketPlace,commodityId:'grain',quantity:1,maxUnitCopper:8}}];
+ assert.throws(()=>advanceUnifiedWorld(uwStart(),[d],0),/comprador ajeno/);
+ d.economy.purchases[0].payload.heroId=usIdentity.heroId;
+ d.economy.purchases.push({...d.economy.purchases[0],tick:30});
+ assert.throws(()=>advanceUnifiedWorld(uwStart(),[d],0),/duplicada/);
+});

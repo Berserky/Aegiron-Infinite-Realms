@@ -4,6 +4,8 @@
 import {castCanon,castIdentities} from './world-cast.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
+import {commodities,economicAccounts,playerStartingCopper} from './world-economy.mjs';
+import {createEconomicSimulation,economicOpenDayView} from './economic-simulation.mjs';
 import {createUnifiedWorld,advanceUnifiedWorld,emptyWorldDay,unifiedWorldView,unifiedWorldLimits} from './unified-world.mjs';
 const fail=m=>{throw Error('Gameplay session: '+m)};
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
@@ -13,9 +15,11 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15,'market-buy':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
+const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
+const goodIds=new Set(commodities.map(g=>g.id));
 const socialKinds=new Set(['help','keptPromise','insult','betrayal','threat','apology','restitution']);
 function identity(x){
  if(!exact(x,['campaignId','heroId'])||typeof x.campaignId!=='string'||!/^campaign:[a-zA-Z0-9][a-zA-Z0-9:_-]{0,118}$/.test(x.campaignId)||typeof x.heroId!=='string'||!/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x.heroId))fail('identidad inválida');
@@ -29,13 +33,15 @@ function actionMinutes(a,placeId,tick){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
  }else if(a.kind==='resolved-social'){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
+ }else if(a.kind==='market-buy'){
+  if(!exact(a,['kind','commodityId','quantity','maxUnitCopper'])||!localMarkets.has(placeId)||!goodIds.has(a.commodityId)||!Number.isSafeInteger(a.quantity)||a.quantity<1||a.quantity>20||!Number.isSafeInteger(a.maxUnitCopper)||a.maxUnitCopper<1||a.maxUnitCopper>10000)fail('compra local inválida');
  }else if(!exact(a,['kind']))fail('campos de acción no autorizados');
  return durations[a.kind];
 }
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;const events=[];
+ let tick=0;const events=[],purchases=[];
  for(const [i,a] of s.actions.entries()){
   tick+=actionMinutes(a,s.locationId,tick);
   if(tick>MAX)fail('límite de simulación');
@@ -43,11 +49,13 @@ function replayFacts(s,expected){
    // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
    const seq=events.length+1;
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
+  }else if(a.kind==='market-buy'){
+   purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
   }
  }
  // Reuse W04.4's relationship rules and reject impossible restitution before writing.
  const continuity=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
- return {tick,events,continuity};
+ return {tick,events,purchases,continuity};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -58,7 +66,7 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
- const {events}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const {events,purchases}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
  const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
  // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
  for(const e of events){
@@ -68,11 +76,29 @@ function worldAt(s,tick){
   if(!frame){frame={tick:hour,signals:[],notices:[],social:[]};day.npcHours.push(frame)}
   frame.social.push({observerId:e.observerId,subjectId:e.subjectId,kind:e.kind,evidenceId:e.evidenceId});
  }
+ for(const p of purchases){
+  const day=days[Math.ceil(p.tick/DAY)-1];
+  if(day)(day.economy.purchases??=[]).push(p);
+ }
  for(let i=0;i<count;){
   const batch=days.slice(i,i+unifiedWorldLimits.batchDays);
   world=advanceUnifiedWorld(world,batch,i);i+=batch.length;
  }
  return world;
+}
+function marketAt(s,expected,world){
+ const facts=replayFacts(s,expected),closedTick=world.startTick+world.revision*DAY;
+ const base=createEconomicSimulation(s.campaignId,world.startTick);
+ const frames=world.days.map(d=>d.economy);
+ return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick);
+}
+export function gameplayMarketView(s,expected){
+ const tick=replay(s,expected),world=worldAt(s,tick),local=localMarkets.get(s.locationId);
+ if(!local)fail('no hay mercado local');
+ const v=marketAt(s,expected,world),player=v.economy.accounts.find(a=>a.id===s.heroId);
+ return freeze({tick,marketId:local.id,placeId:s.locationId,
+  wallet:{copper:player?.copper??playerStartingCopper,stock:player?.stock??Object.fromEntries(commodities.map(c=>[c.id,0]))},
+  quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId)});
 }
 export function gameplaySessionView(s,expected){
  const tick=replay(s,expected),world=worldAt(s,tick),view=unifiedWorldView(world),place=locations.get(s.locationId);
@@ -109,14 +135,16 @@ async function decode(raw,expected){
  if(!fits(raw))fail('registro inválido');
  const e=JSON.parse(raw);
  if(!exact(e,['payload','checksum'])||typeof e.payload!=='string'||e.checksum!==await digest(e.payload))fail('integridad inválida');
- const s=JSON.parse(e.payload);replay(s,expected);return freeze(s);
+ const s=JSON.parse(e.payload),facts=replayFacts(s,expected);
+ if(facts.purchases.length)marketAt(s,expected,worldAt(s,facts.tick));
+ return freeze(s);
 }
 function bundle(primary,backup){const raw=JSON.stringify({format:'aegiron.gameplay-clock',version:1,primary,backup});if(!fits(raw))fail('tamaño excesivo');return raw;}
 function parseSlots(raw){
  if(!fits(raw))fail('contenedor inválido');const x=JSON.parse(raw);
  if(!exact(x,['format','version','primary','backup'])||x.format!=='aegiron.gameplay-clock'||x.version!==1||typeof x.primary!=='string'||!(x.backup===null||typeof x.backup==='string'))fail('contenedor incompatible');return x;
 }
-function sameAction(a,b){return a?.kind===b?.kind&&a?.npcId===b?.npcId&&a?.outcome===b?.outcome&&Object.keys(a??{}).length===Object.keys(b??{}).length;}
+function sameAction(a,b){return !!a&&!!b&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&a[k]===b[k]);}
 function prefix(a,b){return a.locationId===b.locationId&&a.revision===b.revision-1&&a.actions.every((x,i)=>sameAction(x,b.actions[i]));}
 export async function inspectGameplaySession(raw,expected){
  identity(expected);if(raw===null)return {status:'absent'};
@@ -150,7 +178,8 @@ export async function commitGameplaySession(storage,expected,a,revision){
  if(tick+minutes>MAX)return {status:'limit'};
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.
- worldAt(n,tick+minutes);
+ const world=worldAt(n,tick+minutes);
+ if(n.actions.some(x=>x.kind==='market-buy'))marketAt(n,expected,world);
  const status=await write(storage,raw,bundle(await encode(n,expected),parseSlots(raw).primary));
  return status==='committed'?{status,session:freeze(n)}:{status};
 }
