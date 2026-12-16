@@ -44,7 +44,7 @@ function replay(s){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX))fail('evento inválido');
   let kind,payload;
   if(e.kind==='resource'){
-   if(!exact(e.payload,['kind','payload'])||!['produce','consume','transfer'].includes(e.payload.kind))fail('operación de recursos inválida');
+   if(!exact(e.payload,['kind','payload'])||!['produce','consume','transfer','dispatch','arrive','delay','loss'].includes(e.payload.kind))fail('operación de recursos inválida');
    ({kind,payload}=e.payload);
   }else if(e.kind==='purchase'){
    const p=e.payload;

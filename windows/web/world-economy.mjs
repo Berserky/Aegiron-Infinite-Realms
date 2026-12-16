@@ -3,6 +3,7 @@
 // External production/consumption evidence must be verified by a future world arbiter.
 import {castCanon} from './world-cast.mjs';
 import {governments} from './world-institutions.mjs';
+import {planFreight} from './trade-logistics.mjs';
 const fail=m=>{throw Error('World economy: '+m)};
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -38,20 +39,46 @@ const fields={
  produce:['accountId','commodityId','quantity'],
  consume:['accountId','commodityId','quantity'],
  transfer:['fromId','toId','commodityId','quantity'],
- trade:['sellerId','buyerId','commodityId','quantity','unitCopper']
+ trade:['sellerId','buyerId','commodityId','quantity','unitCopper'],
+ dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
+ arrive:['shipmentId'],
+ delay:['shipmentId','minutes'],
+ loss:['shipmentId','quantity']
 };
 function account(rows,key){const a=rows.get(key);if(!a)fail('cuenta desconocida');return a;}
 function change(a,g,n){const v=a.stock[g]+n;if(!int(v,0,STOCK))fail('existencias insuficientes o límite');a.stock[g]=v;}
 function cash(a,n){const v=a.copper+n;if(!int(v,0,COINS))fail('fondos insuficientes o límite');a.copper=v;}
 function replay(s){
  if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>3000||s.revision!==s.events.length)fail('estado incompatible');
- const rows=new Map(economicAccounts.map(a=>[a.id,clone(a)])),seen=new Set(),proofs=new Set(),produced=new Map(),shortages=[];
+ const rows=new Map(economicAccounts.map(a=>[a.id,clone(a)])),seen=new Set(),proofs=new Set(),produced=new Map(),shortages=[],shipments=new Map();
  let last=s.startTick,seq=0;
  for(const e of s.events){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX)||!Object.hasOwn(fields,e.kind)||!exact(e.payload,fields[e.kind]))fail('evento inválido');
   const p=e.payload,g=p.commodityId,q=p.quantity;
-  if(!goods.has(g)||!int(q,1,STOCK))fail('mercancía o cantidad inválida');
-  if(e.kind==='produce'){
+  if(e.kind==='dispatch'){
+   const a=account(rows,p.fromId),b=account(rows,p.toId);
+   if(!id(p.shipmentId)||shipments.has(p.shipmentId)||!goods.has(g)||!int(q,1,STOCK)||a.placeId===b.placeId)fail('envío inválido');
+   const route=planFreight(a.placeId,b.placeId,{season:p.season,modes:p.modes,clearances:p.clearances});
+   if(q>route.capacity||e.tick+route.durationMinutes>MAX)fail('capacidad o plazo incompatible');
+   change(a,g,-q);
+   shipments.set(p.shipmentId,{shipmentId:p.shipmentId,fromId:a.id,toId:b.id,commodityId:g,quantity:q,remaining:q,lost:0,route,departedAt:e.tick,eta:e.tick+route.durationMinutes,status:'in-transit',closedAt:null});
+  }else if(['arrive','delay','loss'].includes(e.kind)){
+   const sh=shipments.get(p.shipmentId);
+   if(!sh||sh.status!=='in-transit')fail('envío no disponible');
+   if(e.kind==='arrive'){
+    if(e.tick<sh.eta)fail('llegada prematura');
+    change(account(rows,sh.toId),sh.commodityId,sh.remaining);
+    sh.remaining=0;sh.status='delivered';sh.closedAt=e.tick;
+   }else if(e.kind==='delay'){
+    if(!int(p.minutes,1,30*DAY)||Math.max(sh.eta,e.tick)+p.minutes>MAX)fail('demora inválida');
+    sh.eta=Math.max(sh.eta,e.tick)+p.minutes;
+   }else{
+    if(!int(q,1,sh.remaining))fail('pérdida inválida');
+    sh.remaining-=q;sh.lost+=q;
+    if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;}
+   }
+  }else if(!goods.has(g)||!int(q,1,STOCK))fail('mercancía o cantidad inválida');
+  else if(e.kind==='produce'){
    const a=account(rows,p.accountId),cap=regionalCaps[a.regionId]?.[g],k=a.regionId+'|'+g+'|'+Math.floor(e.tick/DAY);
    if(a.kind!=='market'||!cap||(produced.get(k)??0)+q>cap)fail('producción regional no autorizada o excedida');
    change(a,g,q);produced.set(k,(produced.get(k)??0)+q);
@@ -73,16 +100,18 @@ function replay(s){
   }
   seen.add(e.id);proofs.add(e.evidenceId);last=e.tick;
  }
- return {rows,shortages,last};
+ return {rows,shortages,shipments,last};
 }
 export function createEconomy(campaignId,startTick=0){
  const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
 }
 export function restoreEconomy(s){replay(s);return freeze(clone(s))}
 export function economyView(s,tick){
- const {rows,shortages,last}=replay(s);if(!int(tick,last,MAX))fail('reloj inválido');
+ const {rows,shortages,shipments,last}=replay(s);if(!int(tick,last,MAX))fail('reloj inválido');
  const list=[...rows.values()];
- return freeze({tick,accounts:list,shortages,totalCopper:list.reduce((n,a)=>n+a.copper,0),totalStock:Object.fromEntries(commodities.map(g=>[g.id,list.reduce((n,a)=>n+a.stock[g.id],0)]))});
+ const cargo=[...shipments.values()];
+ const inTransit=Object.fromEntries(commodities.map(g=>[g.id,cargo.filter(s=>s.commodityId===g.id).reduce((n,s)=>n+s.remaining,0)]));
+ return freeze({tick,accounts:list,shortages,shipments:cargo,stockInTransit:inTransit,totalCopper:list.reduce((n,a)=>n+a.copper,0),totalStock:Object.fromEntries(commodities.map(g=>[g.id,list.reduce((n,a)=>n+a.stock[g.id],0)+inTransit[g.id]]))});
 }
 export function appendEconomicEvent(s,e,expectedRevision){
  replay(s);if(!exact(e,keys))fail('campos de evento');

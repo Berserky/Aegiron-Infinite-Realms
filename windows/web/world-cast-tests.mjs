@@ -507,3 +507,49 @@ test('W07.2 deterministic replay rejects stale quote limits, duplicate proof and
  assert.throws(()=>appendMarketEvent(n,marketEvent(n,'purchase',marketBuy),0));assert.throws(()=>marketStep(n,'purchase',marketBuy,{evidenceId:e.evidenceId}));
  assert.deepEqual(dynamicMarketView(restoreDynamicMarkets(JSON.parse(JSON.stringify(n))),1),dynamicMarketView(n,1));assert.equal(dynamicMarketView(s,0).receipts.length,0);
 });
+
+import {planFreight,freightCapacity} from './trade-logistics.mjs';
+import {previewJourney as freightPreview} from './world-connectivity.mjs';
+const freightOptions=(from,to,season='summer',modes=['foot','boat','ship'])=>({season,modes,clearances:freightPreview(from,to,{season,modes})?.requirements??[]});
+const freightPayload=(patch={})=>({shipmentId:'cargo:one',fromId:'market:val',toId:'market:khar',commodityId:'grain',quantity:10,...freightOptions('place:vado-albor','place:kar-drum'),...patch});
+test('W07.3 freight uses canonical directional routes and their requirements without enabling RPG travel',()=>{
+ const opts=freightOptions('place:vado-albor','place:kar-drum'),r=planFreight('place:vado-albor','place:kar-drum',opts);
+ assert.ok(r.legs.length>0&&r.durationMinutes>0);assert.equal(r.canTravel,false);assert.equal(r.capacity,Math.min(...r.legs.map(l=>freightCapacity[l.mode])));
+ assert.throws(()=>planFreight('place:vado-albor','place:kar-drum',{...opts,clearances:[]}));
+ assert.throws(()=>planFreight('place:vado-albor','place:kar-drum',{...opts,modes:['ship']}));
+ assert.equal(castCanon.routes.length,0);
+});
+test('W07.3 dispatch moves finite stock into transit, not into destination reserves',()=>{
+ const s=econStart(),p=freightPayload(),n=econStep(s,'dispatch',p),v=econView(n),sh=v.shipments[0];
+ assert.equal(sh.status,'in-transit');assert.equal(econAccount(n,p.fromId).stock.grain,50);assert.equal(econAccount(n,p.toId).stock.grain,12);assert.equal(v.stockInTransit.grain,10);
+ assert.deepEqual(v.totalStock,econView(s).totalStock);assert.equal(v.totalCopper,econView(s).totalCopper);
+ assert.throws(()=>econStep(s,'dispatch',{...p,quantity:101}));assert.throws(()=>econStep(n,'dispatch',p));assert.throws(()=>econStep(s,'dispatch',{...p,toId:'reserve:val'}));
+});
+test('W07.3 arrival requires elapsed travel and an explicit verified event; duplicates cannot deliver twice',()=>{
+ let s=econStep(econStart(),'dispatch',freightPayload()),sh=econView(s).shipments[0];
+ assert.throws(()=>econStep(s,'arrive',{shipmentId:sh.shipmentId},{tick:sh.eta-1}));
+ assert.equal(economyView(s,sh.eta+60).shipments[0].status,'in-transit');
+ const e=econEvent(s,'arrive',{shipmentId:sh.shipmentId},{tick:sh.eta}),n=appendEconomicEvent(s,e,s.revision).nextState;
+ assert.equal(econView(n).shipments[0].status,'delivered');assert.equal(econAccount(n,'market:khar').stock.grain,22);assert.equal(econView(n).stockInTransit.grain,0);
+ assert.equal(appendEconomicEvent(n,e,s.revision).outcome,'duplicate');assert.throws(()=>econStep(n,'arrive',{shipmentId:sh.shipmentId},{tick:sh.eta+1}));
+ assert.deepEqual(econView(n).totalStock,econView(s).totalStock);
+});
+test('W07.3 verified delays and losses change cargo without duplication or negative stock',()=>{
+ let s=econStep(econStart(),'dispatch',freightPayload()),eta=econView(s).shipments[0].eta;
+ s=econStep(s,'delay',{shipmentId:'cargo:one',minutes:120});assert.equal(econView(s).shipments[0].eta,eta+120);
+ assert.throws(()=>econStep(s,'arrive',{shipmentId:'cargo:one'},{tick:eta}));
+ assert.throws(()=>econStep(s,'loss',{shipmentId:'cargo:one',quantity:11}));
+ s=econStep(s,'loss',{shipmentId:'cargo:one',quantity:3});assert.equal(econView(s).stockInTransit.grain,7);assert.equal(econView(s).totalStock.grain,econView(econStart()).totalStock.grain-3);
+ s=econStep(s,'arrive',{shipmentId:'cargo:one'},{tick:eta+120});assert.equal(econAccount(s,'market:khar').stock.grain,19);assert.equal(econView(s).shipments[0].lost,3);
+});
+test('W07.3 delivered stock changes destination quotes, while in-transit cargo cannot be purchased there',()=>{
+ let s=marketStart(),old=marketQuote(s,'market:khar','grain',0);s=marketResource(s,'dispatch',freightPayload());
+ assert.equal(marketQuote(s,'market:khar','grain',1).unitCopper,old.unitCopper);
+ const sh=dynamicMarketView(s,1).economy.shipments[0];assert.throws(()=>marketStep(s,'purchase',{marketId:'market:khar',buyerId:'reserve:khar',commodityId:'grain',quantity:20,maxUnitCopper:100}));
+ s=marketResource(s,'arrive',{shipmentId:sh.shipmentId},{tick:sh.eta});assert.ok(marketQuote(s,'market:khar','grain',sh.eta).unitCopper<old.unitCopper);
+});
+test('W07.3 shipment loss and replay are deterministic, with isolated campaign journals',()=>{
+ let s=econStep(econStart(),'dispatch',freightPayload());s=econStep(s,'loss',{shipmentId:'cargo:one',quantity:10});
+ assert.equal(econView(s).shipments[0].status,'lost');assert.equal(econView(s).stockInTransit.grain,0);assert.throws(()=>econStep(s,'delay',{shipmentId:'cargo:one',minutes:60}));
+ assert.deepEqual(econView(restoreEconomy(JSON.parse(JSON.stringify(s)))),econView(s));assert.equal(econView(econStart()).shipments.length,0);assert.ok(Object.isFrozen(econView(s).shipments[0].route.legs));
+});
