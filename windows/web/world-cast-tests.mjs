@@ -1258,3 +1258,43 @@ test('W08.5 scenario: divergent choices remain independent and stale commands ca
  assert.equal(x.institutions.find(f=>f.id===archiveFaction).membershipStatus,'none');
  assert.equal(y.institutions.find(f=>f.id===archiveFaction).membershipStatus,'applicant');
 });
+
+import {canonicalArchiveInfo,exportCanonicalCampaign,importCanonicalCampaign,recoverCanonicalCampaign} from './canonical-scenario.mjs';
+test('W08.5 archive: verified transfer restores economy, membership, time and backup revision',async()=>{
+ const source=await candidateStorage();let v=await candidateView(source);const q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId==='grain');
+ await executeCanonicalScenario(source,usIdentity,controllerCommand(v,buyGrain(1,q.unitCopper)));v=await candidateView(source);
+ await executeCanonicalScenario(source,usIdentity,controllerCommand(v,applyFaction(archiveFaction)));
+ const exported=await exportCanonicalCampaign(source,usIdentity);assert.equal(exported.status,'ready');assert.equal(exported.revision,2);
+ const info=await canonicalArchiveInfo(exported.raw,usIdentity);assert.equal(info.backupRevision,1);
+ const target=usStorage();assert.equal((await importCanonicalCampaign(target,usIdentity,exported.raw,info.token)).status,'committed');
+ assert.deepEqual(await candidateView(target),await candidateView(source));
+});
+test('W08.5 archive: import never overwrites or accepts stale confirmation, foreign identity or damaged primary',async()=>{
+ const source=await candidateStorage(),exported=await exportCanonicalCampaign(source,usIdentity),info=await canonicalArchiveInfo(exported.raw,usIdentity);
+ const target=usStorage();assert.equal((await importCanonicalCampaign(target,usIdentity,exported.raw,'bad')).status,'rejected');
+ assert.equal((await importCanonicalCampaign(target,{...usIdentity,heroId:'hero:other'},exported.raw,info.token)).status,'rejected');
+ const damaged=JSON.parse(exported.raw);damaged.primary='bad';
+ assert.equal((await importCanonicalCampaign(target,usIdentity,JSON.stringify(damaged),info.token)).status,'rejected');assert.equal(await target.read(),null);
+ const before=await source.read();assert.equal((await importCanonicalCampaign(source,usIdentity,exported.raw,info.token)).status,'occupied');assert.equal(await source.read(),before);
+});
+test('W08.5 archive: recovery is explicit, rolls back all derived facts and rejects a changed snapshot',async()=>{
+ const source=await candidateStorage(),v=await candidateView(source);await executeCanonicalScenario(source,usIdentity,controllerCommand(v,applyFaction(archiveFaction)));
+ const slots=JSON.parse(await source.read());slots.primary='bad';source.replace(JSON.stringify(slots));
+ const raw=await source.read(),info=await canonicalArchiveInfo(raw,usIdentity);assert.equal(info.status,'recovery');assert.equal(info.revision,0);
+ assert.equal((await exportCanonicalCampaign(source,usIdentity)).status,'recovery');
+ assert.equal((await recoverCanonicalCampaign(source,usIdentity,1,info.token)).status,'conflict');
+ assert.equal((await recoverCanonicalCampaign(source,usIdentity,0,'bad')).status,'conflict');assert.equal(await source.read(),raw);
+ assert.equal((await recoverCanonicalCampaign(source,usIdentity,0,info.token)).status,'committed');
+ const recovered=await candidateView(source);assert.equal(recovered.scene.revision,0);assert.equal(recovered.institutions.find(f=>f.id===archiveFaction).membershipStatus,'none');
+ assert.equal((await recoverCanonicalCampaign(source,usIdentity,0,info.token)).status,'not-required');
+});
+test('W08.5 archive: a valid primary with a broken backup exports without propagating the broken copy',async()=>{
+ const source=await candidateStorage(),v=await candidateView(source);await executeCanonicalScenario(source,usIdentity,controllerCommand(v,{kind:'wait-quarter'}));
+ const slots=JSON.parse(await source.read());slots.backup='bad';source.replace(JSON.stringify(slots));
+ const raw=await source.read(),r=await exportCanonicalCampaign(source,usIdentity);assert.equal(r.status,'ready');assert.equal(JSON.parse(r.raw).backup,null);assert.equal(await source.read(),raw);
+});
+test('W08.5 archive: concurrent imports into an empty target permit exactly one write',async()=>{
+ const source=await candidateStorage(),r=await exportCanonicalCampaign(source,usIdentity),info=await canonicalArchiveInfo(r.raw,usIdentity),target=usStorage();
+ const result=await Promise.all([importCanonicalCampaign(target,usIdentity,r.raw,info.token),importCanonicalCampaign(target,usIdentity,r.raw,info.token)]);
+ assert.equal(result.filter(x=>x.status==='committed').length,1);assert.ok(result.every(x=>['committed','occupied','conflict'].includes(x.status)));
+});

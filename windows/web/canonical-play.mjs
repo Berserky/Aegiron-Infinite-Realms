@@ -1,14 +1,14 @@
-import {canonicalScenario,openCanonicalScenarioStorage,canonicalScenarioView,startCanonicalScenario,executeCanonicalScenario} from './canonical-scenario.mjs';
+import {canonicalScenario,openCanonicalScenarioStorage,canonicalScenarioView,startCanonicalScenario,executeCanonicalScenario,canonicalArchiveInfo,canonicalArchiveMaxBytes,exportCanonicalCampaign,importCanonicalCampaign,recoverCanonicalCampaign} from './canonical-scenario.mjs';
 import {commodities} from './world-economy.mjs';
 const $=id=>document.getElementById(id);
 const names=new Map(commodities.map(c=>[c.id,c.name]));
 const memberships={none:'Sin afiliación',applicant:'Solicitud pendiente',member:'Miembro','under-review':'En revisión',withdrawn:'Solicitud retirada',departed:'Retirado',dismissed:'Expulsado'};
-let storage=null,identity=null,view=null,busy=false;
+let storage=null,identity=null,view=null,busy=false,pendingImport=null,recovery=null;
 function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function button(label,fn){const n=el('button',label);n.type='button';n.onclick=fn;return n}
 function message(t){$('status').textContent=t}
-function clear(){view=null;$('game').hidden=true;$('start').hidden=true;$('refresh').hidden=true}
-function lock(){for(const n of document.querySelectorAll('button,input'))n.disabled=busy}
+function clear(){view=null;pendingImport=null;recovery=null;$('game').hidden=true;$('start').hidden=true;$('refresh').hidden=true;$('archive-actions').hidden=true;$('archive-export').hidden=true;$('archive-import-panel').hidden=true;$('archive-import').hidden=true;$('archive-recovery-panel').hidden=true;$('archive-recovery-confirm').checked=false;$('archive-file').value='';$('archive-preview').textContent=''}
+function lock(){for(const n of document.querySelectorAll('button,input'))n.disabled=busy;$('archive-recover').disabled=busy||!recovery||!$('archive-recovery-confirm').checked;$('archive-import').disabled=busy||!pendingImport}
 async function run(fn){if(busy)return;busy=true;lock();try{await fn()}catch{clear();$('refresh').hidden=!storage;message('No se pudo validar o guardar el estado. Consulta nuevamente; no se fuerza ninguna escritura.')}finally{busy=false;lock()}}
 function list(id,values,empty){$(id).replaceChildren(...(values.length?values:[empty]).map(t=>el('li',t)))}
 function render(v){
@@ -34,10 +34,10 @@ function render(v){
  lock();
 }
 async function load(){
- clear();const r=await canonicalScenarioView(storage,identity);$('refresh').hidden=false;
- if(r.status==='ready'){render(r.view);message('Campaña cargada. Cada acción confirmada se guarda automáticamente.')}
- else if(r.status==='absent'){$('start').hidden=false;message('No existe esta campaña experimental. Puedes iniciarla explícitamente.')}
- else if(r.status==='recovery')message('Copia recuperable detectada. No se sobrescribe; la recuperación interactiva aún no está habilitada.');
+ clear();const r=await canonicalScenarioView(storage,identity);$('refresh').hidden=false;$('archive-actions').hidden=false;
+ if(r.status==='ready'){render(r.view);$('archive-export').hidden=false;message('Campaña cargada. Cada acción confirmada se guarda automáticamente.')}
+ else if(r.status==='absent'){$('start').hidden=false;$('archive-import-panel').hidden=false;message('No existe esta campaña experimental. Puedes iniciarla explícitamente.')}
+ else if(r.status==='recovery'){const info=await canonicalArchiveInfo(await storage.read(),identity);if(info.status==='recovery'){recovery=info;$('archive-recovery-panel').hidden=false;$('archive-recovery-info').textContent='Revisión recuperable: '+info.revision+'. Las acciones posteriores dañadas no se pueden garantizar.';message('Copia recuperable detectada. No se modifica sin tu confirmación.')}else message('El registro cambió o no pertenece al escenario. Actualiza el estado.');}
  else message('Registro incompatible o dañado. No se ha sobrescrito.');
 }
 function act(action,snapshot){return run(async()=>{if(view!==snapshot)return;const r=await executeCanonicalScenario(storage,identity,{revision:snapshot.scene.revision,snapshot:snapshot.snapshot,action});await load();message(r.status==='committed'?'Acción registrada y guardada.':r.status==='conflict'?'El estado cambió. Se ha actualizado; revisa las opciones antes de repetir.':'Acción no confirmada: '+r.status)})}
@@ -45,4 +45,33 @@ async function open(){clear();if(storage)storage.close();storage=null;identity={
 $('identity').onsubmit=e=>{e.preventDefault();run(open)};
 $('start').onclick=()=>run(async()=>{const r=await startCanonicalScenario(storage,identity,canonicalScenario.id);await load();if(r.status!=='committed')message('Inicio no confirmado: '+r.status)});
 $('refresh').onclick=()=>run(load);
+
+$('archive-export').onclick=()=>run(async()=>{
+ const r=await exportCanonicalCampaign(storage,identity);
+ if(r.status!=='ready'){await load();message('No se exportó: '+r.status);return}
+ if(typeof window.AndroidGame?.exportCampaign==='function'){
+  window.AndroidGame.exportCampaign(r.raw);message('Selector de archivo solicitado. Confirma el destino en Android.');
+ }else{
+  const url=URL.createObjectURL(new Blob([r.raw],{type:'application/json'}));
+  const a=el('a');a.href=url;a.download=identity.campaignId.slice(9)+'-avarthia-r'+r.revision+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);message('Descarga solicitada.');
+ }
+});
+$('archive-file').onchange=()=>run(async()=>{
+ pendingImport=null;$('archive-import').hidden=true;$('archive-preview').textContent='';
+ const f=$('archive-file').files[0];if(!f)return;
+ if(f.size>canonicalArchiveMaxBytes){$('archive-preview').textContent='Archivo demasiado grande.';return}
+ const raw=await f.text(),info=await canonicalArchiveInfo(raw,identity);
+ if(info.status!=='ready'){$('archive-preview').textContent='Archivo no importable: '+info.status+'. Comprueba identidad e integridad.';return}
+ pendingImport={raw,token:info.token};$('archive-preview').textContent='Archivo validado · Revisión '+info.revision+'. Confirma para importar.';$('archive-import').hidden=false;
+});
+$('archive-import').onclick=()=>run(async()=>{
+ if(!pendingImport)return;const p=pendingImport;
+ const r=await importCanonicalCampaign(storage,identity,p.raw,p.token);await load();message(r.status==='committed'?'Campaña importada y guardada.':'Importación no realizada: '+r.status);
+});
+$('archive-recovery-confirm').onchange=lock;
+$('archive-recover').onclick=()=>run(async()=>{
+ if(!recovery||!$('archive-recovery-confirm').checked)return;
+ const r=await recoverCanonicalCampaign(storage,identity,recovery.revision,recovery.token);await load();message(r.status==='committed'?'Copia anterior restaurada y guardada.':'Recuperación no realizada: '+r.status);
+});
+
 try{const saved=JSON.parse(sessionStorage.getItem('aegiron-canonical-selection-v1')||'null');if(Array.isArray(saved)&&saved.length===2&&saved.every(x=>typeof x==='string')){$('campaign-id').value=saved[0];$('hero-id').value=saved[1];if($('identity').checkValidity())run(open)}}catch{}

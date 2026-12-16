@@ -20,5 +20,20 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await page.setViewportSize({width:1280,height:900});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.locator('#hero-id').fill('other');await page.locator('#open').click();await page.getByText('Registro incompatible o dañado. No se ha sobrescrito.').waitFor();assert.equal(await page.locator('#game').isVisible(),false);assert.equal(await page.locator('#start').isVisible(),false);
  await page.locator('#hero-id').fill('hero-one');await page.locator('#open').click();await page.locator('#game').waitFor({state:'visible'});assert.equal(await page.locator('#revision').innerText(),'3');
+ 
+ // Exercise the real browser transfer path and explicit confirmation.
+ await page.evaluate(()=>{delete window.AndroidGame});
+ const downloadPromise=page.waitForEvent('download');await page.locator('#archive-export').click();const download=await downloadPromise;
+ const archiveFile=await download.path();assert.ok(archiveFile);const exported=fs.readFileSync(archiveFile,'utf8');assert.equal(JSON.parse(exported).format,'aegiron.gameplay-clock');
+ const key='scenario-vado-v1:campaign:smoke';
+ await page.evaluate(async key=>{const {openWorldStorage}=await import('/world-storage.mjs');const s=await openWorldStorage(indexedDB,key);try{const raw=await s.read(),slots=JSON.parse(raw);slots.primary='damaged';if(!await s.compareAndSwap(raw,JSON.stringify(slots)))throw Error('QA conflict')}finally{s.close()}},key);
+ await page.locator('#refresh').click();await page.locator('#archive-recovery-panel').waitFor({state:'visible'});assert.equal(await page.locator('#archive-recover').isDisabled(),true);
+ await page.locator('#archive-recovery-confirm').check();await page.locator('#archive-recover').click();await page.getByText('Copia anterior restaurada y guardada.',{exact:true}).waitFor();assert.equal(await page.locator('#revision').innerText(),'2');
+ // A second browser context has independent IndexedDB, like another device.
+ const second=await browser.newPage({viewport:{width:393,height:852}});await second.goto(base+'/canonical-play.html');
+ await second.locator('#campaign-id').fill('smoke');await second.locator('#hero-id').fill('hero-one');await second.locator('#open').click();await second.locator('#archive-file').waitFor({state:'visible'});
+ await second.locator('#archive-file').setInputFiles({name:'campaign.json',mimeType:'application/json',buffer:Buffer.from(exported)});await second.locator('#archive-import').waitFor({state:'visible'});
+ assert.equal(await second.locator('#game').isVisible(),false);await second.locator('#archive-import').click();await second.getByText('Campaña importada y guardada.',{exact:true}).waitFor();
+ assert.equal(await second.locator('#revision').innerText(),'3');assert.equal(await second.locator('#wallet').innerText(),'96 cobres');assert.match(await second.locator('[data-faction="faction:org-archivo"]').innerText(),/Solicitud pendiente/);await second.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

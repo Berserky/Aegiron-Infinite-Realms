@@ -2,7 +2,7 @@
 // Uses the existing journal and controller, not a second gameplay engine.
 import {castCanon} from './world-cast.mjs';
 import {openWorldStorage} from './world-storage.mjs';
-import {startGameplaySession} from './gameplay-session.mjs';
+import {startGameplaySession,inspectGameplaySession,exportGameplaySession,importGameplaySession,recoverGameplaySession} from './gameplay-session.mjs';
 import {gameplayControllerView,executeGameplayCommand} from './gameplay-controller.mjs';
 
 const placeId='place:vado-albor';
@@ -44,4 +44,34 @@ export async function executeCanonicalScenario(storage,identity,command){
  if(command.snapshot!==r.view.snapshot||command.revision!==r.view.scene.revision)return {status:'conflict'};
  // Controller revalidates snapshot, exact command fields and context, then journal CAS.
  return executeGameplayCommand(storage,identity,command);
+}
+
+// Archive v1 is the original bounded journal container, not a second save schema.
+// The checksum detects corruption; it is not a signature or anti-cheat mechanism.
+export const canonicalArchiveMaxBytes=500000;
+const scenarioActions=new Set(Object.keys(labels));
+function compatible(s){return s.locationId===placeId&&s.actions.every(a=>scenarioActions.has(a.kind))}
+async function archiveToken(raw){return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,'0')).join('')}
+export async function canonicalArchiveInfo(raw,identity){
+ canonicalScenarioStorageKey(identity);
+ const r=await inspectGameplaySession(raw,identity);
+ if(!['ready','recovery'].includes(r.status))return {status:r.status};
+ if(!compatible(r.session))return {status:'incompatible'};
+ return {status:r.status,revision:r.session.revision,backupRevision:r.backupRevision,token:await archiveToken(raw)};
+}
+export async function exportCanonicalCampaign(storage,identity){
+ const raw=await storage.read(),r=await canonicalArchiveInfo(raw,identity);
+ if(r.status!=='ready')return {status:r.status};
+ return exportGameplaySession(raw,identity);
+}
+export async function importCanonicalCampaign(storage,identity,raw,confirmedToken){
+ const r=await canonicalArchiveInfo(raw,identity);
+ if(r.status!=='ready'||r.token!==confirmedToken)return {status:'rejected'};
+ return importGameplaySession(storage,identity,raw,placeId);
+}
+export async function recoverCanonicalCampaign(storage,identity,revision,confirmedToken){
+ const raw=await storage.read(),r=await canonicalArchiveInfo(raw,identity);
+ if(r.status!=='recovery')return {status:r.status==='ready'?'not-required':r.status};
+ if(r.revision!==revision||r.token!==confirmedToken)return {status:'conflict'};
+ return {status:(await recoverGameplaySession(storage,identity,revision,raw)).status};
 }

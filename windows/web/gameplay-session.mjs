@@ -172,7 +172,8 @@ async function decode(raw,expected){
  const e=JSON.parse(raw);
  if(!exact(e,['payload','checksum'])||typeof e.payload!=='string'||e.checksum!==await digest(e.payload))fail('integridad inválida');
  const s=JSON.parse(e.payload),facts=replayFacts(s,expected);
- if(facts.purchases.length)marketAt(s,expected,worldAt(s,facts.tick));
+ const world=worldAt(s,facts.tick);
+ if(facts.purchases.length)marketAt(s,expected,world);
  return freeze(s);
 }
 function bundle(primary,backup){const raw=JSON.stringify({format:'aegiron.gameplay-clock',version:1,primary,backup});if(!fits(raw))fail('tamaño excesivo');return raw;}
@@ -227,4 +228,20 @@ export async function recoverGameplaySession(storage,expected,revision,confirmed
  if(loaded.backupRevision!==revision)return {status:'conflict'};
  const status=await write(storage,raw,bundle(parseSlots(raw).backup,null));
  return status==='committed'?{status,session:loaded.session}:{status};
+}
+
+// Transfer only a verified, ready journal. A damaged backup is never propagated as valid.
+export async function exportGameplaySession(raw,expected){
+ const r=await inspectGameplaySession(raw,expected);
+ if(r.status!=='ready')return {status:r.status};
+ const slots=parseSlots(raw);
+ return {status:'ready',raw:bundle(slots.primary,r.backupRevision===null?null:slots.backup),revision:r.session.revision};
+}
+export async function importGameplaySession(storage,expected,raw,locationId){
+ const r=await inspectGameplaySession(raw,expected);
+ if(r.status!=='ready'||r.session.locationId!==locationId)return {status:'rejected'};
+ const exported=await exportGameplaySession(raw,expected);
+ if(exported.status!=='ready')return {status:'rejected'};
+ if(await storage.read()!==null)return {status:'occupied'};
+ return {status:await write(storage,null,exported.raw)};
 }
