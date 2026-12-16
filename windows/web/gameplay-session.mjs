@@ -123,7 +123,9 @@ export function gameplayMarketView(s,expected){
 export function gameplayInstitutionView(s,expected){
  const facts=replayFacts(s,expected),v=factionEvolutionView(facts.institutionState,facts.tick);
  // Player-facing projection: only local institutions and the hero's own membership, never hidden members.
- return freeze({tick:facts.tick,locationId:s.locationId,institutions:v.institutions.filter(f=>f.seatId===s.locationId).map(f=>{
+ const nextDay=Math.ceil((facts.tick+15)/DAY);
+ const remainingActs=12-facts.proceedings.filter(e=>Math.ceil(e.tick/DAY)===nextDay).length;
+ return freeze({tick:facts.tick,locationId:s.locationId,remainingActs,institutions:v.institutions.filter(f=>f.seatId===s.locationId).map(f=>{
   const m=f.members.find(x=>x.npcId===s.heroId),p=profiles.get(f.id),status=m?.effectiveStatus??'none';
   const actions=[];
   if(f.membershipAvailable){

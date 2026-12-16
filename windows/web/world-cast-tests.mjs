@@ -1106,3 +1106,71 @@ test('W08.5 institutions: recovering prior revision restores affiliation and tim
  assert.equal(institutionRow(recovered.session,archiveFaction).membershipStatus,'none');
  assert.equal(gameplayInstitutionView(recovered.session,usIdentity).tick,0);
 });
+
+import {gameplayControllerView,executeGameplayCommand} from './gameplay-controller.mjs';
+const controllerCommand=(view,action)=>({revision:view.scene.revision,snapshot:view.snapshot,action});
+async function controllerView(storage){const r=await gameplayControllerView(storage,usIdentity);assert.equal(r.status,'ready');return r.view;}
+test('W08.5 controller: contextual preview offers local choices but no secret data or authority',async()=>{
+ const {storage}=await marketSession(),v=await controllerView(storage);
+ assert.equal(v.mode,'preview');assert.equal(v.scene.playable,false);
+ assert.ok(v.options.some(o=>o.kind==='market-buy'&&o.commodityId==='grain'));
+ assert.ok(v.options.some(o=>o.kind==='faction-apply'&&o.factionId===archiveFaction));
+ assert.ok(!v.options.some(o=>o.kind==='faction-admit'||o.kind==='resolved-social'));
+ assert.ok(v.institutions.every(i=>!Object.hasOwn(i,'members')));
+ assert.ok(Object.isFrozen(v.options));assert.equal(v.snapshot.length,64);
+ const other=usStorage();await startGameplaySession(other,usIdentity,clockPlace);
+ const w=await controllerView(other);assert.equal(w.market,null);assert.ok(!w.options.some(o=>o.kind==='market-buy'));
+});
+test('W08.5 controller: purchases and institutional applications share one revision and persist across reload',async()=>{
+ const {storage}=await marketSession();let v=await controllerView(storage);
+ const q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId==='grain');
+ assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,buyGrain(1,q.unitCopper)))).status,'committed');
+ v=await controllerView(storage);assert.equal(v.market.wallet.copper,96);assert.equal(v.scene.revision,1);
+ assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,applyFaction(archiveFaction)))).status,'committed');
+ v=await controllerView(storage);assert.equal(v.scene.revision,2);assert.equal(v.scene.tick,30);
+ assert.equal(v.institutions.find(i=>i.id===archiveFaction).membershipStatus,'applicant');
+ assert.ok(v.options.some(o=>o.kind==='faction-withdraw'&&o.factionId===archiveFaction));
+});
+test('W08.5 controller: untrusted effects, nonlocal actions and extra fields never write',async()=>{
+ const {storage}=await marketSession(),v=await controllerView(storage),raw=await storage.read();
+ for(const a of [{kind:'resolved-social',npcId:'npc:elian',outcome:'help'},{kind:'faction-admit',factionId:archiveFaction},applyFaction('faction:org-puentes'),{kind:'wait-hour',minutes:1},buyGrain(21,4),buyGrain(1,1),{kind:'talk',npcId:'npc:fake'}]){
+  assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,a))).status,'rejected');
+ }
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 controller: duplicate click and divergent concurrent decisions cannot double commit',async()=>{
+ const {storage}=await marketSession(),v=await controllerView(storage);
+ const a=controllerCommand(v,{kind:'wait-quarter'}),b=controllerCommand(v,applyFaction(archiveFaction));
+ const results=await Promise.all([executeGameplayCommand(storage,usIdentity,a),executeGameplayCommand(storage,usIdentity,b)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),['committed','conflict']);
+ assert.equal((await executeGameplayCommand(storage,usIdentity,a)).status,'conflict');
+ assert.equal((await controllerView(storage)).scene.revision,1);
+});
+test('W08.5 controller: context follows NPC schedules; talk is time only and does not create social facts',async()=>{
+ const {storage}=await openSocialSession(),v=await controllerView(storage);
+ assert.ok(v.options.some(o=>o.kind==='talk'&&o.npcId==='npc:elian'));
+ const before=await inspectGameplaySession(await storage.read(),usIdentity);
+ assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,{kind:'talk',npcId:'npc:elian'}))).status,'committed');
+ const after=await inspectGameplaySession(await storage.read(),usIdentity);
+ assert.deepEqual(gameplaySocialContext(after.session,usIdentity,'npc:elian').relationship,gameplaySocialContext(before.session,usIdentity,'npc:elian').relationship);
+ assert.equal((await controllerView(storage)).scene.tick,495);
+});
+test('W08.5 controller: recovery and missing storage fail closed without automatic writes',async()=>{
+ const storage=usStorage();assert.equal((await gameplayControllerView(storage,usIdentity)).status,'absent');
+ await startGameplaySession(storage,usIdentity,localMarketPlace);let v=await controllerView(storage);
+ await executeGameplayCommand(storage,usIdentity,controllerCommand(v,{kind:'wait-quarter'}));v=await controllerView(storage);
+ const damaged=JSON.parse(await storage.read());damaged.primary='bad';storage.replace(JSON.stringify(damaged));
+ const raw=await storage.read();
+ assert.equal((await gameplayControllerView(storage,usIdentity)).status,'recovery');
+ assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,{kind:'wait-quarter'}))).status,'recovery');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 controller: institutional daily quota is reflected in the available commands',async()=>{
+ const {storage}=await marketSession();
+ for(let i=0;i<12;i++){
+  const v=await controllerView(storage),kind=i%2?'faction-withdraw':'faction-apply';
+  assert.equal((await executeGameplayCommand(storage,usIdentity,controllerCommand(v,{kind,factionId:archiveFaction}))).status,'committed');
+ }
+ const v=await controllerView(storage);assert.ok(!v.options.some(o=>o.kind.startsWith('faction-')));
+ assert.ok(v.options.some(o=>o.kind==='wait-hour'));
+});
