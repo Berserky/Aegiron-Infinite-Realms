@@ -136,3 +136,53 @@ test('W05.2 replay rejects stale writes, duplicate evidence, altered events and 
 test('W05.2 autonomy candidates prioritize upcoming deadlines and exclude attempted or expired milestones',()=>{
  let s=createAgendas('campaign:one');assert.deepEqual(agendaInitiatives(s,'npc:maela',0).map(x=>x.actionId),['audit-record','prepare-tribunal-case']);s=agendaStep(s);assert.deepEqual(agendaInitiatives(s,'npc:maela',750).map(x=>x.actionId),['prepare-tribunal-case']);assert.equal(agendaInitiatives(s,'npc:maela',2190)[0].actionId,'audit-record');assert.deepEqual(agendaInitiatives(s,'npc:maela',7200).map(x=>x.actionId),['prepare-tribunal-case']);
 });
+
+import {createDynamics,restoreDynamics,dynamicsView,appendDynamicsEvent,proposeSocialDynamics,socialOpportunities} from './npc-dynamics.mjs';
+const dynContext=(patch={})=>({tick:750,agendaState:createAgendas('campaign:dynamics'),socialState:createContinuity('hero:berserky'),presence:[{npcId:'npc:sira',placeId:'place:valdoria-villa',energy:80},{npcId:'npc:elian',placeId:'place:ultima-lumbre',energy:80}],observations:[{opportunityId:'repair-for-supplies',observerId:'npc:sira',tick:750}],...patch});
+const dynEvent=(s,patch={})=>({id:'dyn:'+(s.revision+1),seq:s.revision+1,tick:750,opportunityId:'repair-for-supplies',actorId:'npc:sira',kind:'offer',evidenceId:'dyn-proof:'+(s.revision+1),...patch});
+const dynStep=(s,patch={})=>appendDynamicsEvent(s,dynEvent(s,patch),s.revision).nextState;
+test('W05.3 distinct cooperative and competing interests produce proposals without player involvement',()=>{
+ const s=createDynamics('campaign:dynamics'),ctx=dynContext(),copy=structuredClone(ctx);assert.equal(socialOpportunities.length,4);
+ assert.equal(proposeSocialDynamics(s,ctx)[0].kind,'offer');assert.deepEqual(ctx,copy);assert.equal(s.revision,0);
+ const dispute=proposeSocialDynamics(s,dynContext({observations:[{opportunityId:'scarce-supplies',observerId:'npc:sira',tick:750}]}));assert.equal(dispute[0].topic,'dispute');
+});
+test('W05.3 correspondence needs individual awareness, available routines and actual planned presence',()=>{
+ const s=createDynamics('campaign:dynamics'),ctx=dynContext();
+ assert.deepEqual(proposeSocialDynamics(s,{...ctx,observations:[]}),[]);
+ assert.deepEqual(proposeSocialDynamics(s,{...ctx,presence:ctx.presence.slice(0,1)}),[]);
+ assert.deepEqual(proposeSocialDynamics(s,{...ctx,presence:ctx.presence.map(x=>({...x,energy:10}))}),[]);
+ assert.deepEqual(proposeSocialDynamics(s,{...ctx,presence:ctx.presence.map(x=>({...x,placeId:'place:kar-drum'}))}),[]);
+ assert.throws(()=>proposeSocialDynamics(s,{...ctx,observations:[{opportunityId:'repair-for-supplies',observerId:'npc:maela',tick:750}]}));
+ assert.throws(()=>proposeSocialDynamics(s,{...ctx,agendaState:createAgendas('campaign:other')}));
+});
+test('W05.3 offer is not acceptance, and recipient can independently refuse',()=>{
+ let s=createDynamics('campaign:dynamics');s=dynStep(s);
+ assert.equal(dynamicsView(s,750)[0].status,'offered');assert.deepEqual(proposeSocialDynamics(s,dynContext()),[]);
+ const observations=[{opportunityId:'repair-for-supplies',observerId:'npc:elian',tick:751}];
+ const ctx=dynContext({tick:751,observations});assert.equal(proposeSocialDynamics(s,ctx)[0].kind,'accept');
+ assert.deepEqual(proposeSocialDynamics(s,{...ctx,observations:[{...observations[0],tick:749}]}),[]);
+ let social=createContinuity('hero:berserky');social=socialStep(social,'betrayal','npc:elian','npc:sira');
+ assert.equal(proposeSocialDynamics(s,{...ctx,socialState:social})[0].kind,'decline');
+ assert.throws(()=>dynStep(s,{kind:'accept'}));
+ s=dynStep(s,{kind:'decline',actorId:'npc:elian',tick:751});assert.equal(dynamicsView(s,751)[0].status,'declined');
+});
+test('W05.3 agreements can end independently without awarding items or agenda success',()=>{
+ let s=createDynamics('campaign:dynamics');s=dynStep(s);assert.throws(()=>dynStep(s,{kind:'fulfilled'}));
+ s=dynStep(s,{kind:'accept',actorId:'npc:elian',tick:751});assert.equal(dynamicsView(s,751)[0].status,'accepted');
+ const withdrawn=dynStep(s,{kind:'withdraw',actorId:'npc:elian',tick:752});assert.equal(dynamicsView(withdrawn,752)[0].status,'withdrawn');
+ const fulfilled=dynStep(s,{kind:'fulfilled',tick:752});assert.equal(dynamicsView(fulfilled,752)[0].status,'fulfilled');assert.throws(()=>dynStep(fulfilled,{kind:'breached',tick:753}));
+ assert.equal(agendaView(createAgendas('campaign:dynamics'),'npc:sira',752)[0].progress,0);assert.equal(castCanon.routes.length,0);
+});
+test('W05.3 deadlines, replay, idempotence and evidence prevent fabricated duplicate agreements',()=>{
+ const s=createDynamics('campaign:dynamics'),e=dynEvent(s),n=appendDynamicsEvent(s,e,0).nextState;
+ assert.equal(appendDynamicsEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendDynamicsEvent(n,{...e,kind:'withdraw'},0));
+ assert.throws(()=>appendDynamicsEvent(n,dynEvent(n),0));assert.throws(()=>dynStep(n,{kind:'accept',actorId:'npc:elian',evidenceId:e.evidenceId}));
+ assert.equal(dynamicsView(n,3630)[0].status,'expired');assert.throws(()=>dynStep(n,{kind:'accept',actorId:'npc:elian',tick:3630}));
+ assert.deepEqual(dynamicsView(restoreDynamics(JSON.parse(JSON.stringify(n))),750),dynamicsView(n,750));assert.ok(Object.isFrozen(n.events[0]));
+});
+test('W05.3 a changed relationship can lead to a withdrawal proposal but never a forced result',()=>{
+ let s=createDynamics('campaign:dynamics');s=dynStep(s);s=dynStep(s,{kind:'accept',actorId:'npc:elian',tick:751});
+ let social=createContinuity('hero:berserky');social=socialStep(social,'betrayal','npc:elian','npc:sira');
+ const ctx=dynContext({tick:752,socialState:social,observations:[{opportunityId:'repair-for-supplies',observerId:'npc:elian',tick:752}]});
+ assert.equal(proposeSocialDynamics(s,ctx)[0].kind,'withdraw');assert.equal(dynamicsView(s,752)[0].status,'accepted');
+});
