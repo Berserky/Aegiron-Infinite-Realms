@@ -553,3 +553,50 @@ test('W07.3 shipment loss and replay are deterministic, with isolated campaign j
  assert.equal(econView(s).shipments[0].status,'lost');assert.equal(econView(s).stockInTransit.grain,0);assert.throws(()=>econStep(s,'delay',{shipmentId:'cargo:one',minutes:60}));
  assert.deepEqual(econView(restoreEconomy(JSON.parse(JSON.stringify(s)))),econView(s));assert.equal(econView(econStart()).shipments.length,0);assert.ok(Object.isFrozen(econView(s).shipments[0].route.legs));
 });
+
+import {regionalEconomyProfiles,emptyEconomicDay,createEconomicSimulation,restoreEconomicSimulation,advanceEconomicSimulation,economicSimulationView} from './economic-simulation.mjs';
+const esStart=()=>createEconomicSimulation('campaign:economic-sim');
+const esStep=(s,frames)=>advanceEconomicSimulation(s,frames,s.revision);
+const esDays=(start,n)=>Array.from({length:n},(_,i)=>emptyEconomicDay(start+(i+1)*1440));
+const esAccount=(v,id)=>v.markets.economy.accounts.find(a=>a.id===id);
+test('W07.4 daily production and consumption cover six regions, conserve money and retain the original state',()=>{
+ const s=esStart(),n=esStep(s,esDays(0,1)),v=economicSimulationView(n);
+ assert.equal(regionalEconomyProfiles.length,6);assert.equal(v.tick,1440);assert.equal(v.regions.length,6);
+ assert.equal(esAccount(v,'market:val').stock.grain,84);assert.equal(esAccount(v,'reserve:val').stock.grain,14);
+ assert.equal(v.markets.economy.totalCopper,18000);assert.ok(v.regions.every(r=>r.status==='supplied'));
+ assert.equal(economicSimulationView(s).tick,0);
+});
+test('W07.4 local production shocks affect the relevant region only',()=>{
+ const s=esStart(),f={...emptyEconomicDay(1440),productionFactors:[{regionId:'region:val',percent:0}]};
+ const v=economicSimulationView(esStep(s,[f]));
+ assert.equal(esAccount(v,'market:val').stock.grain,60);assert.equal(esAccount(v,'market:khar').stock.metal,72);
+ assert.equal(v.regions[0].productionPercent,0);assert.equal(v.regions[1].productionPercent,100);
+});
+test('W07.4 local procurement settles actual market quotes and cannot overdraw stock or treasury',()=>{
+ const v=economicSimulationView(esStep(esStart(),esDays(0,5)));
+ assert.ok(v.markets.receipts.some(r=>r.buyerId==='reserve:val'&&r.commodityId==='grain'));
+ assert.equal(v.markets.economy.totalCopper,18000);
+ assert.ok(v.markets.economy.accounts.every(a=>a.copper>=0&&Object.values(a.stock).every(x=>x>=0)));
+ assert.equal(v.regions.find(r=>r.regionId==='region:val').unmet,0);
+});
+test('W07.4 persistent shortages can become crises without automatic political collapse',()=>{
+ let s=esStep(esStart(),esDays(0,7));
+ s=esStep(s,esDays(7*1440,3));const v=economicSimulationView(s),nam=v.regions.find(r=>r.regionId==='region:nam');
+ assert.equal(nam.status,'crisis');assert.ok(nam.shortageDays>=3&&nam.unmet>0);
+ assert.equal(castCanon.factions.length,19);assert.equal(v.markets.economy.totalCopper,18000);
+});
+test('W07.4 freight requires explicit evidence and transit is not credited as available inventory',()=>{
+ const f={...emptyEconomicDay(1440),freight:[{kind:'dispatch',payload:freightPayload(),evidenceId:'verified:dispatch'}]};
+ const s=esStep(esStart(),[f]),v=economicSimulationView(s);
+ assert.equal(v.markets.economy.stockInTransit.grain,10);assert.equal(v.markets.economy.shipments[0].status,'in-transit');
+ assert.throws(()=>esStep(esStart(),[{...f,freight:[{...f.freight[0],evidenceId:'unverified'}]}]));
+ assert.throws(()=>esStep(s,[{...emptyEconomicDay(2880),freight:[{kind:'arrive',payload:{shipmentId:'cargo:one'},evidenceId:'verified:dispatch'}]}]));
+});
+test('W07.4 deterministic replay and atomic batches reject stale revisions, skipped days and bad factors',()=>{
+ const s=esStart(),frames=esDays(0,2),a=esStep(s,frames),b=esStep(esStep(s,frames.slice(0,1)),frames.slice(1));
+ assert.deepEqual(economicSimulationView(a),economicSimulationView(b));
+ assert.deepEqual(economicSimulationView(restoreEconomicSimulation(JSON.parse(JSON.stringify(a)))),economicSimulationView(a));
+ assert.throws(()=>esStep(s,[emptyEconomicDay(2880)]));assert.throws(()=>advanceEconomicSimulation(s,frames,1));
+ assert.throws(()=>esStep(s,[frames[0],{...frames[1],productionFactors:[{regionId:'region:val',percent:101}]}]));
+ assert.throws(()=>esStep(s,esDays(0,8)));assert.equal(s.revision,0);assert.ok(Object.isFrozen(a.frames[0]));
+});
