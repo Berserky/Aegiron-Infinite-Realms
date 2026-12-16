@@ -50,6 +50,8 @@ function checkInput(i){
  if((i.socialState===null)!==(i.visitorId===null))fail('contexto social');
  return profile;
 }
+// Shared visitor boundary: an existing grievance or guarded/hostile stance is not bypassed by ordinary dialogue.
+export function visitorSocialBoundary(relation){return relation.unresolvedHarm>0||relation.stance==='hostile'||relation.stance==='guarded'}
 export function proposeNpcDecision(i){
  const profile=checkInput(i),routine=plannedRoutine(i.npcId,i.tick%1440);
  const output=(kind,reason,action=null)=>freeze({npcId:i.npcId,tick:i.tick,kind,reason,action});
@@ -70,7 +72,7 @@ export function proposeNpcDecision(i){
   return output('initiative','personal-goal',{id:chosen.id,goal:identity.goals[chosen.goal],effort:chosen.effort,placeId:i.placeId});
  }
  if(relation&&routine.availability==='open'){
-  if(relation.unresolvedHarm>0||relation.stance==='hostile'||relation.stance==='guarded')return output('decline','relationship-boundary');
+  if(visitorSocialBoundary(relation))return output('decline','relationship-boundary');
   return output('listen','available');
  }
  return output('routine',routine.availability);

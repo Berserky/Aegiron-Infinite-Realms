@@ -34,6 +34,13 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await second.locator('#campaign-id').fill('smoke');await second.locator('#hero-id').fill('hero-one');await second.locator('#open').click();await second.locator('#archive-file').waitFor({state:'visible'});
  await second.locator('#archive-file').setInputFiles({name:'campaign.json',mimeType:'application/json',buffer:Buffer.from(exported)});await second.locator('#archive-import').waitFor({state:'visible'});
  assert.equal(await second.locator('#game').isVisible(),false);await second.locator('#archive-import').click();await second.getByText('Campaña importada y guardada.',{exact:true}).waitFor();
- assert.equal(await second.locator('#revision').innerText(),'3');assert.equal(await second.locator('#wallet').innerText(),'96 cobres');assert.match(await second.locator('[data-faction="faction:org-archivo"]').innerText(),/Solicitud pendiente/);await second.close();
+ assert.equal(await second.locator('#revision').innerText(),'3');assert.equal(await second.locator('#wallet').innerText(),'96 cobres');assert.match(await second.locator('[data-faction="faction:org-archivo"]').innerText(),/Solicitud pendiente/);
+ for(let i=0;i<4;i++){await second.getByRole('button',{name:'Esperar una hora',exact:true}).click();await second.waitForFunction(r=>document.getElementById('revision').textContent===String(r),4+i)}
+ await second.locator('[data-choice="threaten"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='8');
+ await second.locator('[data-choice="apologize"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='9');
+ await second.locator('[data-choice="ask-proof"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='10');
+ assert.match(await second.locator('#dialogue-history').innerText(),/No te debo una audiencia/);
+ await second.reload();await second.locator('#game').waitFor({state:'visible'});assert.equal(await second.locator('#revision').innerText(),'10');assert.match(await second.locator('#dialogue-history').innerText(),/no deshace la amenaza/);assert.equal(await second.locator('[data-choice="apologize"]').count(),0);
+ await second.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

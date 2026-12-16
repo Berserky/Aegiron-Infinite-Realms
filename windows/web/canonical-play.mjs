@@ -17,6 +17,10 @@ function render(v){
  $('wallet').textContent=v.market.wallet.copper+' cobres';$('revision').textContent=String(s.revision);
  $('remaining').textContent='Tiempo restante del candidato: '+s.remainingMinutes+' minutos.';
  list('people',s.scheduledPeople.map(p=>p.name+' — '+p.occupation),'Nadie disponible en este momento.');
+ const dialogue=$('dialogue-options');dialogue.replaceChildren();
+ const choices=v.options.filter(o=>o.kind==='dialogue-choice');
+ if(choices.length){dialogue.append(el('h3','Maela Vard — Elige tu intención'));const actions=el('div');actions.className='actions';for(const o of choices){const b=button(o.label,()=>act({kind:o.kind,npcId:o.npcId,choiceId:o.choiceId},v));b.dataset.choice=o.choiceId;actions.append(b)}dialogue.append(actions)}else dialogue.append(el('p','No hay nuevas opciones de diálogo en este momento.'));
+ $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p','Maela Vard: '+x.reply));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
  list('inventory',Object.entries(v.market.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
  $('time-actions').replaceChildren(...v.options.filter(o=>['wait-quarter','wait-hour','rest-time'].includes(o.kind)).map(o=>button(o.label,()=>act({kind:o.kind},v))));
  $('market').replaceChildren(...v.market.quotes.map(q=>{

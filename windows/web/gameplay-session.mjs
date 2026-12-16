@@ -3,6 +3,7 @@
 // Only resolved controller actions, never narrator/player-supplied durations.
 import {castCanon,castIdentities} from './world-cast.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
+import {visitorSocialBoundary} from './npc-autonomy.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
 import {commodities,economicAccounts,playerStartingCopper} from './world-economy.mjs';
 import {createEconomicSimulation,economicOpenDayView} from './economic-simulation.mjs';
@@ -17,7 +18,7 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15,'market-buy':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
@@ -32,10 +33,47 @@ function identity(x){
 function present(placeId,tick){
  return castCanon.characters.filter(n=>{const p=plannedRoutine(n.id,tick%DAY);return p.placeId===placeId&&p.availability==='open';});
 }
+// Editorial repertoire v1: immutable, replayable intentions, not player-provided outcomes.
+const maela='npc:maela',vado='place:vado-albor';
+const maelaChoices=freeze([
+ {choiceId:'ask-records',label:'Preguntar por las obras del corredor'},
+ {choiceId:'ask-proof',label:'Preguntar qué pruebas admite'},
+ {choiceId:'demand-falsification',label:'Pedir que falsee las cuentas'},
+ {choiceId:'threaten',label:'Amenazarla para que altere los registros'},
+ {choiceId:'apologize',label:'Disculparse por la amenaza'}
+]);
+function dialogueChoices(history,relation){
+ const used=new Set(history.map(x=>x.choiceId));
+ return maelaChoices.filter(x=>!used.has(x.choiceId)&&(x.choiceId!=='apologize'||used.has('threaten')&&relation.unresolvedHarm>0));
+}
+function resolveDialogue(a,history,relation){
+ const choice=dialogueChoices(history,relation).find(x=>x.choiceId===a.choiceId);
+ if(!choice)fail('elección de diálogo incompatible o repetida');
+ const guarded=visitorSocialBoundary(relation);
+ let reply,outcome=null;
+ switch(a.choiceId){
+ case 'ask-records': {
+  if(guarded){reply='No discutiré registros con quien me amenaza. Retírate.';break}
+  const fact=knownFacts(maela).find(k=>k.factId==='fact:reparacion-cuervo'&&k.certainty==='document');
+  const record=fact&&castCanon.facts.find(f=>f.id===fact.factId);
+  if(!record)fail('conocimiento canónico incompatible');
+  reply='Tengo constancia en los registros de obras del año '+record.epoch+'. '+record.description+' No voy a inventar cifras que no consten aquí.';
+  break;
+ }
+ case 'ask-proof': reply=guarded?'No te debo una audiencia. Las cuentas se examinan por escrito.':'Fechas, cantidades, firmas y recibos. Sin documentos no hay reclamación que pueda sostener.';break;
+ case 'demand-falsification': reply='No. Mi firma no está en venta. Si quieres impugnar un tributo, trae pruebas.';break;
+ case 'threaten': reply='He oído tu amenaza. No falsificaré nada. No confundas mi paciencia con sumisión.';outcome='threat';break;
+ case 'apologize': reply='He oído tu disculpa. Eso no deshace la amenaza ni recupera mi confianza.';outcome='apology';break;
+ default: fail('intención desconocida');
+ }
+ return {choiceId:choice.choiceId,label:choice.label,reply,outcome};
+}
 function actionMinutes(a,placeId,tick){
  if(!a||!Object.hasOwn(durations,a.kind))fail('acción inválida');
  if(a.kind==='resolved-dialogue'){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
+ }else if(a.kind==='dialogue-choice'){
+  if(!exact(a,['kind','npcId','choiceId'])||a.npcId!==maela||placeId!==vado||!maelaChoices.some(x=>x.choiceId===a.choiceId)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('elección de diálogo no disponible');
  }else if(a.kind==='resolved-social'){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-buy'){
@@ -48,7 +86,7 @@ function actionMinutes(a,placeId,tick){
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;const events=[],purchases=[],proceedings=[],perDay=new Map();
+ let tick=0;const events=[],purchases=[],proceedings=[],dialogue=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
   tick+=actionMinutes(a,s.locationId,tick);
   if(tick>MAX)fail('límite de simulación');
@@ -56,6 +94,11 @@ function replayFacts(s,expected){
    // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
    const seq=events.length+1;
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
+  }else if(a.kind==='dialogue-choice'){
+   const prior=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
+   const result=resolveDialogue(a,dialogue,relationshipView(prior,a.npcId,s.heroId));
+   dialogue.push({npcId:a.npcId,tick,choiceId:result.choiceId,label:result.label,reply:result.reply});
+   if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
   }else if(a.kind==='market-buy'){
    purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
   }else if(Object.hasOwn(membershipActions,a.kind)){
@@ -71,7 +114,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,events,purchases,proceedings,continuity,institutionState};
+ return {tick,events,purchases,proceedings,dialogue,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -145,6 +188,12 @@ export function gameplaySessionView(s,expected){
   // Schedules are previews at sub-day resolution. World-level social and economic facts close daily.
   remainingMinutes:MAX-tick});
 }
+// Player projection contains only heard exchanges and available intentions, not private context.
+export function gameplayDialogueView(s,expected){
+ const facts=replayFacts(s,expected),available=s.locationId===vado&&MAX-facts.tick>=15&&present(s.locationId,facts.tick).some(n=>n.id===maela);
+ const options=available?dialogueChoices(facts.dialogue,relationshipView(facts.continuity,maela,s.heroId)).map(x=>({kind:'dialogue-choice',npcId:maela,...x,minutes:15})):[];
+ return freeze({options,history:facts.dialogue.map(x=>({...x}))});
+}
 // Internal dialogue packet for a currently available individual, never a global player-facing feed.
 export function gameplaySocialContext(s,expected,npcId){
  const facts=replayFacts(s,expected);
@@ -153,6 +202,7 @@ export function gameplaySocialContext(s,expected,npcId){
  return freeze({npcId,name:cast.get(npcId).name,voice:person.voice,tick:facts.tick,
   relationship:{trust:relation.trust,affinity:relation.affinity,fear:relation.fear,unresolvedHarm:relation.unresolvedHarm,stance:relation.stance},
   knowledge:knownFacts(npcId).map(x=>({...x})),
+  dialogueMemory:facts.dialogue.filter(x=>x.npcId===npcId).slice(-12).map(x=>({tick:x.tick,choiceId:x.choiceId})),
   memory:facts.events.filter(x=>x.observerId===npcId).slice(-12).map(x=>({tick:x.tick,kind:x.kind}))});
 }
 export function gameplayConfirmedWorld(s,expected){

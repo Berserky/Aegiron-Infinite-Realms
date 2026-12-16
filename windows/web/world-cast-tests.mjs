@@ -1221,13 +1221,14 @@ test('W08.5 scenario: a completed purchase and membership request survive a day 
  assert.equal(v.institutions.find(f=>f.id===archiveFaction).membershipStatus,'applicant');
  assert.deepEqual(await candidateView(storage),v);
 });
-test('W08.5 scenario: NPC availability changes but unavailable dialogue and travel are never advertised or accepted',async()=>{
+test('W08.5 scenario: NPC availability changes; structured dialogue is offered but generic talk and travel stay forbidden',async()=>{
  const storage=await candidateStorage();let v=await candidateView(storage);
  assert.ok(!v.scene.scheduledPeople.some(p=>p.id==='npc:maela'));
  assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'rest-time'}))).status,'committed');
  for(let i=0;i<4;i++){v=await candidateView(storage);await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'wait-hour'}));}
  v=await candidateView(storage);assert.equal(v.scene.tick,720);assert.ok(v.scene.scheduledPeople.some(p=>p.id==='npc:maela'));
  assert.ok(!v.options.some(o=>o.kind==='talk'||o.kind==='travel'));
+ assert.ok(v.options.some(o=>o.kind==='dialogue-choice'&&o.choiceId==='ask-records'));
  const raw=await storage.read();
  for(const a of [{kind:'talk',npcId:'npc:maela'},{kind:'travel',placeId:clockPlace},{kind:'resolved-social',npcId:'npc:maela',outcome:'help'},{kind:'faction-admit',factionId:archiveFaction}]){
   assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,a))).status,'rejected');
@@ -1297,4 +1298,78 @@ test('W08.5 archive: concurrent imports into an empty target permit exactly one 
  const source=await candidateStorage(),r=await exportCanonicalCampaign(source,usIdentity),info=await canonicalArchiveInfo(r.raw,usIdentity),target=usStorage();
  const result=await Promise.all([importCanonicalCampaign(target,usIdentity,r.raw,info.token),importCanonicalCampaign(target,usIdentity,r.raw,info.token)]);
  assert.equal(result.filter(x=>x.status==='committed').length,1);assert.ok(result.every(x=>['committed','occupied','conflict'].includes(x.status)));
+});
+
+
+// W08.5 increment 10: use the existing public boundary and actual campaign journal.
+const maelaIntent=choiceId=>({kind:'dialogue-choice',npcId:'npc:maela',choiceId});
+async function dialogueStep(storage,action){const v=await candidateView(storage);return executeCanonicalScenario(storage,usIdentity,controllerCommand(v,action))}
+async function maelaCampaign(){
+ const storage=await candidateStorage();
+ for(const kind of ['rest-time','wait-hour','wait-hour','wait-hour','wait-hour'])assert.equal((await dialogueStep(storage,{kind})).status,'committed');
+ return storage;
+}
+test('W08.5 dialogue: only Maela local opening, typed intentions and no secret or private relationship fields',async()=>{
+ const storage=await candidateStorage(),v=await candidateView(storage),raw=await storage.read();
+ assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,maelaIntent('ask-records')))).status,'rejected');
+ assert.equal(await storage.read(),raw);
+ const open=await maelaCampaign(),view=await candidateView(open),saved=await open.read();
+ assert.equal(view.scene.tick,720);
+ assert.deepEqual(view.options.filter(x=>x.kind==='dialogue-choice').map(x=>x.choiceId),['ask-records','ask-proof','demand-falsification','threaten']);
+ for(const a of [maelaIntent('apologize'),maelaIntent('help'),{...maelaIntent('ask-records'),outcome:'help'},{...maelaIntent('ask-records'),npcId:'npc:taren'}])assert.equal((await dialogueStep(open,a)).status,'rejected');
+ assert.equal(await open.read(),saved);
+ for(const key of ['unresolvedHarm','"trust"','"affinity"','"fear"','dorso','copia privada'])assert.ok(!JSON.stringify(view).includes(key));
+});
+test('W08.5 dialogue: ordinary questions and refusal grant no social benefit; public answers use only known canon',async()=>{
+ const storage=await maelaCampaign();
+ for(const choiceId of ['ask-records','demand-falsification'])assert.equal((await dialogueStep(storage,maelaIntent(choiceId))).status,'committed');
+ const v=await candidateView(storage),loaded=await inspectGameplaySession(await storage.read(),usIdentity),ctx=gameplaySocialContext(loaded.session,usIdentity,'npc:maela');
+ assert.equal(v.dialogue.length,2);assert.match(v.dialogue[0].reply,/466/);assert.match(v.dialogue[1].reply,/No\./);
+ assert.equal(ctx.relationship.trust,0);assert.equal(ctx.relationship.affinity,0);assert.deepEqual(ctx.memory,[]);
+ assert.deepEqual(ctx.dialogueMemory.map(x=>x.choiceId),['ask-records','demand-falsification']);
+ const raw=await storage.read();assert.equal((await dialogueStep(storage,maelaIntent('ask-records'))).status,'rejected');assert.equal(await storage.read(),raw);
+});
+test('W08.5 dialogue: divergent threat and apology preserve harm, change later responses and cannot farm affinity',async()=>{
+ const a=await maelaCampaign(),b=await maelaCampaign();
+ assert.equal((await dialogueStep(a,maelaIntent('threaten'))).status,'committed');
+ assert.equal((await dialogueStep(a,maelaIntent('apologize'))).status,'committed');
+ assert.equal((await dialogueStep(a,maelaIntent('ask-proof'))).status,'committed');
+ assert.equal((await dialogueStep(b,maelaIntent('ask-proof'))).status,'committed');
+ const av=await candidateView(a),bv=await candidateView(b);
+ assert.match(av.dialogue.at(-1).reply,/No te debo/);assert.match(bv.dialogue.at(-1).reply,/Fechas/);
+ const l=await inspectGameplaySession(await a.read(),usIdentity),c=gameplaySocialContext(l.session,usIdentity,'npc:maela');
+ assert.equal(c.relationship.trust,-14);assert.equal(c.relationship.affinity,-8);assert.equal(c.relationship.unresolvedHarm,1);assert.equal(c.relationship.fear,25);
+ const raw=await a.read();assert.equal((await dialogueStep(a,maelaIntent('apologize'))).status,'rejected');assert.equal((await dialogueStep(a,maelaIntent('threaten'))).status,'rejected');assert.equal(await a.read(),raw);
+ await assert.rejects(commitGameplaySession(a,usIdentity,maelaIntent('apologize'),l.session.revision),/repetida/);
+ assert.equal(await a.read(),raw);
+});
+test('W08.5 dialogue: CAS prevents divergent duplicate choices and closing time removes options',async()=>{
+ const storage=await maelaCampaign(),v=await candidateView(storage);
+ const results=await Promise.all(['ask-proof','threaten'].map(x=>executeCanonicalScenario(storage,usIdentity,controllerCommand(v,maelaIntent(x)))));
+ assert.deepEqual(results.map(x=>x.status).sort(),['committed','conflict']);
+ assert.equal((await candidateView(storage)).dialogue.length,1);
+ for(let i=0;i<3;i++)assert.equal((await dialogueStep(storage,{kind:'wait-hour'})).status,'committed');
+ const after=await candidateView(storage);assert.equal(after.scene.tick,915);assert.ok(!after.options.some(x=>x.kind==='dialogue-choice'));
+ assert.equal(after.dialogue.length,1);
+});
+test('W08.5 dialogue: transfer and recovery reproduce choices, responses and relationship atomically',async()=>{
+ const source=await maelaCampaign();await dialogueStep(source,maelaIntent('threaten'));await dialogueStep(source,maelaIntent('apologize'));
+ const ex=await exportCanonicalCampaign(source,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
+ assert.deepEqual(await candidateView(source),await candidateView(target));
+ const slots=JSON.parse(await target.read());slots.primary='bad';target.replace(JSON.stringify(slots));
+ const rec=await canonicalArchiveInfo(await target.read(),usIdentity);
+ assert.equal((await recoverCanonicalCampaign(target,usIdentity,rec.revision,rec.token)).status,'committed');
+ const view=await candidateView(target);assert.equal(view.dialogue.length,1);assert.equal(view.dialogue[0].choiceId,'threaten');assert.ok(view.options.some(x=>x.choiceId==='apologize'));
+ const loaded=await inspectGameplaySession(await target.read(),usIdentity);
+ assert.equal(gameplaySocialContext(loaded.session,usIdentity,'npc:maela').relationship.trust,-15);
+});
+test('W08.5 dialogue: social facts reach unified world once, ordinary conversation stays local',async()=>{
+ const storage=await maelaCampaign();await dialogueStep(storage,maelaIntent('ask-proof'));await dialogueStep(storage,maelaIntent('threaten'));await dialogueStep(storage,maelaIntent('apologize'));
+ for(let i=0;i<2;i++)assert.equal((await dialogueStep(storage,{kind:'rest-time'})).status,'committed');
+ const loaded=await inspectGameplaySession(await storage.read(),usIdentity),world=gameplayConfirmedWorld(loaded.session,usIdentity),v=unifiedWorldView(world);
+ assert.equal(world.revision,1);assert.equal(v.chronicle.filter(x=>x.category==='social').length,2);
+ const rel=v.living.heroRelationships.find(x=>x.observerId==='npc:maela');assert.equal(rel.unresolvedHarm,1);assert.equal(rel.trust,-14);
+ assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:taren').trust,0);
+ assert.ok(v.chronicle.filter(x=>x.category==='social').every(x=>x.knownBy.length===1&&x.knownBy[0]==='npc:maela'));
 });
