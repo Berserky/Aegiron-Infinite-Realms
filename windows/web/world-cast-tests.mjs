@@ -37,3 +37,32 @@ test('W04.3 disclosure plans require every scoped condition and reject unknown s
 test('W04.3 schedule never activates world state, routes or locations',()=>{
  assert.equal(worldBible.canon.characters.length,0);assert.equal(castCanon.routes.length,0);assert.ok(castCanon.locations.every(p=>p.availability==='planned'));
 });
+
+import {createContinuity,restoreContinuity,relationshipView,appendSocialEvent} from './character-continuity.mjs';
+const socialEvent=(s,kind,observerId='npc:maela',subjectId='hero:berserky',patch={})=>({id:'event:'+ (s.revision+1),seq:s.revision+1,tick:s.revision+1,observerId,subjectId,kind,evidenceId:'proof:'+(s.revision+1),...patch});
+const socialStep=(s,kind,observerId,subjectId,patch)=>appendSocialEvent(s,socialEvent(s,kind,observerId,subjectId,patch),s.revision).nextState;
+test('W04.4 initial relations preserve editorial asymmetry and independent opinions',()=>{
+ const s=createContinuity('hero:berserky');assert.equal(relationshipView(s,'npc:maela','npc:taren').stance,'conflicted');assert.equal(relationshipView(s,'npc:taren','npc:maela').stance,'friendly');assert.equal(relationshipView(s,'npc:maela','hero:berserky').stance,'neutral');
+});
+test('W04.4 completed actions affect only their observer and subject, never global reputation',()=>{
+ const s=createContinuity('hero:berserky'),n=socialStep(s,'keptPromise');assert.equal(relationshipView(n,'npc:maela','hero:berserky').trust,15);assert.equal(relationshipView(n,'npc:taren','hero:berserky').trust,0);assert.equal(relationshipView(s,'npc:maela','hero:berserky').trust,0);
+ const m=socialStep(n,'insult','npc:taren','npc:maela');assert.equal(relationshipView(m,'npc:maela','npc:taren').stance,'conflicted');assert.equal(relationshipView(m,'npc:taren','npc:maela').affinity,8);
+});
+test('W04.4 a betrayal has persistent consequences; apology is not restitution',()=>{
+ let s=createContinuity('hero:berserky');for(let i=0;i<3;i++)s=socialStep(s,'keptPromise');assert.equal(relationshipView(s,'npc:maela','hero:berserky').stance,'neutral');s=socialStep(s,'help');assert.equal(relationshipView(s,'npc:maela','hero:berserky').stance,'friendly');
+ s=socialStep(s,'betrayal');assert.equal(relationshipView(s,'npc:maela','hero:berserky').unresolvedHarm,1);s=socialStep(s,'apology');assert.equal(relationshipView(s,'npc:maela','hero:berserky').stance,'guarded');s=socialStep(s,'restitution');assert.equal(relationshipView(s,'npc:maela','hero:berserky').unresolvedHarm,0);assert.throws(()=>socialStep(s,'restitution'));
+});
+test('W04.4 replay is deterministic and rejects duplicate evidence, stale revision and conflicting event ID',()=>{
+ const s=createContinuity('hero:berserky'),e=socialEvent(s,'help'),n=appendSocialEvent(s,e,0).nextState;
+ assert.equal(appendSocialEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendSocialEvent(n,{...e,kind:'insult'},0));assert.throws(()=>appendSocialEvent(n,socialEvent(n,'help'),0));assert.throws(()=>socialStep(n,'help',undefined,undefined,{evidenceId:e.evidenceId}));
+ const copy=restoreContinuity(JSON.parse(JSON.stringify(n)));assert.deepEqual(relationshipView(copy,'npc:maela','hero:berserky'),relationshipView(n,'npc:maela','hero:berserky'));assert.ok(Object.isFrozen(copy.events[0]));
+});
+test('W04.4 rejects fabricated identities, other campaign heroes, invalid clocks and unknown outcomes',()=>{
+ const s=createContinuity('hero:berserky'),n=socialStep(s,'help');
+ for(const patch of [{observerId:'npc:fake'},{subjectId:'hero:another'},{subjectId:'npc:maela'},{kind:'promise'},{tick:-1},{seq:99},{trust:100}])assert.throws(()=>socialStep(n,'help',undefined,undefined,patch));
+ assert.throws(()=>restoreContinuity({...n,revision:10}));assert.throws(()=>restoreContinuity({...n,canonVersion:1}));
+});
+test('W04.4 bounds repeated effects and keeps all relationships campaign-local',()=>{
+ let s=createContinuity('hero:berserky');for(let i=0;i<20;i++)s=socialStep(s,'threat');
+ const r=relationshipView(s,'npc:maela','hero:berserky');assert.equal(r.trust,-100);assert.equal(r.affinity,-100);assert.equal(r.fear,100);assert.equal(r.unresolvedHarm,20);assert.equal(relationshipView(createContinuity('hero:berserky'),'npc:maela','hero:berserky').trust,0);assert.equal(castCanon.routes.length,0);
+});
