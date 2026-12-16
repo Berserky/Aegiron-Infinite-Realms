@@ -66,3 +66,45 @@ test('W04.4 bounds repeated effects and keeps all relationships campaign-local',
  let s=createContinuity('hero:berserky');for(let i=0;i<20;i++)s=socialStep(s,'threat');
  const r=relationshipView(s,'npc:maela','hero:berserky');assert.equal(r.trust,-100);assert.equal(r.affinity,-100);assert.equal(r.fear,100);assert.equal(r.unresolvedHarm,20);assert.equal(relationshipView(createContinuity('hero:berserky'),'npc:maela','hero:berserky').trust,0);assert.equal(castCanon.routes.length,0);
 });
+
+import {autonomyProfiles,validateAutonomyProfiles,proposeNpcDecision} from './npc-autonomy.mjs';
+const npcContext=(npcId,placeId,tick=750,patch={})=>({npcId,placeId,tick,energy:80,observations:[],completedToday:[],socialState:null,visitorId:null,...patch});
+const observed=(npcId,tick,...tags)=>tags.map(tag=>({tag,observerId:npcId,observedTick:tick}));
+test('W05.1 each inhabitant has a distinct validated repertoire tied to personal goals',()=>{
+ assert.equal(validateAutonomyProfiles(autonomyProfiles),true);assert.equal(new Set(autonomyProfiles.flatMap(x=>x.actions.map(a=>a.id))).size,11);
+ const bad=structuredClone(autonomyProfiles);bad[0].actions[0].goal=99;assert.throws(()=>validateAutonomyProfiles(bad));
+});
+test('W05.1 characters propose different initiatives even without a player',()=>{
+ const cases=[['npc:maela','place:vado-albor','disputed-record','audit-record'],['npc:taren','place:puente-guardia','wages-due','request-wages'],['npc:sira','place:valdoria-villa','fair-contract','review-contract'],['npc:elian','place:ultima-lumbre','low-stores','request-supplies']];
+ for(const [id,p,tag,expected] of cases){const ctx=npcContext(id,p,750,{observations:observed(id,750,tag)}),copy=structuredClone(ctx),a=proposeNpcDecision(ctx);assert.equal(a.action.id,expected);assert.deepEqual(ctx,copy);assert.deepEqual(a,proposeNpcDecision(ctx));assert.ok(Object.isFrozen(a.action));}
+});
+test('W05.1 refuses coercion and prioritizes worker safety over other opportunities',()=>{
+ const s=proposeNpcDecision(npcContext('npc:sira','place:valdoria-villa',750,{observations:observed('npc:sira',750,'fair-contract','coercive-contract')}));assert.equal(s.action.id,'refuse-coercion');
+ const t=proposeNpcDecision(npcContext('npc:taren','place:puente-guardia',600,{observations:observed('npc:taren',600,'wages-due','unsafe-work')}));assert.equal(t.action.id,'halt-unsafe-work');
+});
+test('W05.1 sleep, fatigue, privacy and actual location cannot be overridden by goals',()=>{
+ const id='npc:elian',p='place:ultima-lumbre';
+ assert.equal(proposeNpcDecision(npcContext(id,p,400,{observations:observed(id,400,'urgent-guest')})).kind,'routine');
+ assert.equal(proposeNpcDecision(npcContext(id,p,750,{energy:10})).kind,'rest');
+ assert.equal(proposeNpcDecision(npcContext(id,'place:valdoria-villa',100)).kind,'rest');
+ assert.equal(proposeNpcDecision(npcContext(id,'place:valdoria-villa',750)).reason,'location-mismatch');
+});
+test('W05.1 observations are individual, time-bounded and cannot be invented across roles',()=>{
+ const id='npc:maela',p='place:vado-albor';
+ for(const observations of [observed('npc:taren',750,'disputed-record'),observed(id,751,'disputed-record'),observed(id,750,'wages-due'),observed(id,750,'disputed-record','disputed-record')])assert.throws(()=>proposeNpcDecision(npcContext(id,p,750,{observations})));
+ assert.throws(()=>proposeNpcDecision(npcContext(id,p,2000,{observations:observed(id,1,'disputed-record')})));
+});
+test('W05.1 completed initiatives cannot repeat and insufficient energy prevents expensive actions',()=>{
+ const id='npc:maela',p='place:vado-albor',ctx=npcContext(id,p,750,{observations:observed(id,750,'disputed-record'),completedToday:['audit-record']});
+ assert.equal(proposeNpcDecision(ctx).action.id,'prepare-tribunal-case');
+ assert.equal(proposeNpcDecision({...ctx,completedToday:['audit-record','prepare-tribunal-case']}).kind,'routine');
+ assert.equal(proposeNpcDecision({...ctx,energy:19}).kind,'routine');
+});
+test('W05.1 continuity can inform a visitor response without overriding the NPC agenda',()=>{
+ const id='npc:maela',p='place:vado-albor';let social=createContinuity('hero:berserky');social=socialStep(social,'betrayal');
+ const ctx=npcContext(id,p,750,{socialState:social,visitorId:'hero:berserky',completedToday:['audit-record','prepare-tribunal-case']});
+ assert.equal(proposeNpcDecision(ctx).kind,'decline');
+ assert.equal(proposeNpcDecision({...ctx,socialState:createContinuity('hero:berserky')}).kind,'listen');
+ assert.equal(proposeNpcDecision({...ctx,completedToday:[],observations:observed(id,750,'disputed-record')}).action.id,'audit-record');
+ assert.equal(castCanon.routes.length,0);
+});
