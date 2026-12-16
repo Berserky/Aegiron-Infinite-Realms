@@ -2,7 +2,8 @@
 // Independent preview namespace; no migration of pilot or W08.4 storage records.
 // Only resolved controller actions, never narrator/player-supplied durations.
 import {castCanon,castIdentities} from './world-cast.mjs';
-import {plannedRoutine} from './character-life.mjs';
+import {plannedRoutine,knownFacts} from './character-life.mjs';
+import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
 import {createUnifiedWorld,advanceUnifiedWorld,emptyWorldDay,unifiedWorldView,unifiedWorldLimits} from './unified-world.mjs';
 const fail=m=>{throw Error('Gameplay session: '+m)};
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
@@ -12,8 +13,10 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
+// Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
+const socialKinds=new Set(['help','keptPromise','insult','betrayal','threat','apology','restitution']);
 function identity(x){
  if(!exact(x,['campaignId','heroId'])||typeof x.campaignId!=='string'||!/^campaign:[a-zA-Z0-9][a-zA-Z0-9:_-]{0,118}$/.test(x.campaignId)||typeof x.heroId!=='string'||!/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x.heroId))fail('identidad inválida');
 }
@@ -24,19 +27,29 @@ function actionMinutes(a,placeId,tick){
  if(!a||!Object.hasOwn(durations,a.kind))fail('acción inválida');
  if(a.kind==='resolved-dialogue'){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
+ }else if(a.kind==='resolved-social'){
+  if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(!exact(a,['kind']))fail('campos de acción no autorizados');
  return durations[a.kind];
 }
-function replay(s,expected){
+function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;
- for(const a of s.actions){
+ let tick=0;const events=[];
+ for(const [i,a] of s.actions.entries()){
   tick+=actionMinutes(a,s.locationId,tick);
   if(tick>MAX)fail('límite de simulación');
+  if(a.kind==='resolved-social'){
+   // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
+   const seq=events.length+1;
+   events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
+  }
  }
- return tick;
+ // Reuse W04.4's relationship rules and reject impossible restitution before writing.
+ const continuity=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
+ return {tick,events,continuity};
 }
+function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
  identity(expected);
  const s={version:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,...expected,locationId,revision:0,actions:[]};
@@ -45,9 +58,19 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
+ const {events}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
+ // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
+ for(const e of events){
+  const hour=Math.ceil(e.tick/60)*60,day=days[Math.ceil(hour/DAY)-1];
+  if(!day)continue; // Still within the open game day.
+  let frame=day.npcHours.find(f=>f.tick===hour);
+  if(!frame){frame={tick:hour,signals:[],notices:[],social:[]};day.npcHours.push(frame)}
+  frame.social.push({observerId:e.observerId,subjectId:e.subjectId,kind:e.kind,evidenceId:e.evidenceId});
+ }
  for(let i=0;i<count;){
-  const days=Array.from({length:Math.min(unifiedWorldLimits.batchDays,count-i)},(_,j)=>emptyWorldDay((i+j+1)*DAY));
-  world=advanceUnifiedWorld(world,days,i);i+=days.length;
+  const batch=days.slice(i,i+unifiedWorldLimits.batchDays);
+  world=advanceUnifiedWorld(world,batch,i);i+=batch.length;
  }
  return world;
 }
@@ -57,8 +80,21 @@ export function gameplaySessionView(s,expected){
   worldTick:view.tick,worldRevision:view.revision,location:{id:place.id,name:place.name,availability:place.availability},
   playable:place.availability==='playable',
   scheduledPeople:present(place.id,tick).map(n=>({id:n.id,name:n.name,occupation:names.get(n.id).occupation})),
-  // Schedules are previews at sub-day resolution. Social/economic facts are confirmed only at the day boundary.
+  // Schedules are previews at sub-day resolution. World-level social and economic facts close daily.
   remainingMinutes:MAX-tick});
+}
+// Internal dialogue packet for a currently available individual, never a global player-facing feed.
+export function gameplaySocialContext(s,expected,npcId){
+ const facts=replayFacts(s,expected);
+ if(!present(s.locationId,facts.tick).some(n=>n.id===npcId))fail('interlocutor no disponible');
+ const person=names.get(npcId),relation=relationshipView(facts.continuity,npcId,s.heroId);
+ return freeze({npcId,name:cast.get(npcId).name,voice:person.voice,tick:facts.tick,
+  relationship:{trust:relation.trust,affinity:relation.affinity,fear:relation.fear,unresolvedHarm:relation.unresolvedHarm,stance:relation.stance},
+  knowledge:knownFacts(npcId).map(x=>({...x})),
+  memory:facts.events.filter(x=>x.observerId===npcId).slice(-12).map(x=>({tick:x.tick,kind:x.kind}))});
+}
+export function gameplayConfirmedWorld(s,expected){
+ return worldAt(s,replay(s,expected));
 }
 function fits(s){return typeof s==='string'&&s.length<=MAX_BYTES&&encoder.encode(s).length<=MAX_BYTES}
 async function digest(payload){
@@ -80,7 +116,7 @@ function parseSlots(raw){
  if(!fits(raw))fail('contenedor inválido');const x=JSON.parse(raw);
  if(!exact(x,['format','version','primary','backup'])||x.format!=='aegiron.gameplay-clock'||x.version!==1||typeof x.primary!=='string'||!(x.backup===null||typeof x.backup==='string'))fail('contenedor incompatible');return x;
 }
-function sameAction(a,b){return a?.kind===b?.kind&&a?.npcId===b?.npcId&&Object.keys(a??{}).length===Object.keys(b??{}).length;}
+function sameAction(a,b){return a?.kind===b?.kind&&a?.npcId===b?.npcId&&a?.outcome===b?.outcome&&Object.keys(a??{}).length===Object.keys(b??{}).length;}
 function prefix(a,b){return a.locationId===b.locationId&&a.revision===b.revision-1&&a.actions.every((x,i)=>sameAction(x,b.actions[i]));}
 export async function inspectGameplaySession(raw,expected){
  identity(expected);if(raw===null)return {status:'absent'};

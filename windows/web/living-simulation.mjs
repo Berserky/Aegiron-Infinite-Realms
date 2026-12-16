@@ -115,5 +115,5 @@ export function advanceLivingSimulation(s,frames,expectedRevision){
 }
 export function livingSimulationView(s){
  const r=replay(s);
- return freeze({tick:r.tick,day:r.day,people:r.people.map(p=>({...p,agendas:agendaView(r.agenda,p.npcId,r.tick)})),agreements:dynamicsView(r.dynamics,r.tick),lastActions:r.lastActions,consequenceActions:r.consequenceActions,relationships:npcs.flatMap(a=>npcs.filter(b=>b.id!==a.id).map(b=>relationshipView(r.social,a.id,b.id)))});
+ return freeze({tick:r.tick,day:r.day,people:r.people.map(p=>({...p,agendas:agendaView(r.agenda,p.npcId,r.tick)})),agreements:dynamicsView(r.dynamics,r.tick),lastActions:r.lastActions,consequenceActions:r.consequenceActions,heroRelationships:npcs.map(n=>relationshipView(r.social,n.id,s.heroId)),relationships:npcs.flatMap(a=>npcs.filter(b=>b.id!==a.id).map(b=>relationshipView(r.social,a.id,b.id)))});
 }

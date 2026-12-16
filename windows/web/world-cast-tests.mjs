@@ -902,3 +902,82 @@ test('W08.5 clock: preview saves cannot replace W08.4 or production records',asy
  assert.equal((await inspectGameplaySession(raw,usIdentity)).status,'unrecoverable');
  assert.equal(await storage.read(),raw);
 });
+
+import {gameplaySocialContext,gameplayConfirmedWorld} from './gameplay-session.mjs';
+async function openSocialSession(place=clockPlace){
+ const storage=usStorage();await startGameplaySession(storage,usIdentity,place);
+ const r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},0);
+ assert.equal(r.status,'committed');return {storage,session:r.session};
+}
+test('W08.5 social: ordinary dialogue is not friendship; verified help and insults change distinct branches',async()=>{
+ const a=await openSocialSession(),b=await openSocialSession();
+ const before=gameplaySocialContext(a.session,usIdentity,'npc:elian');
+ const talk=await commitGameplaySession(a.storage,usIdentity,{kind:'resolved-dialogue',npcId:'npc:elian'},1);
+ assert.deepEqual(gameplaySocialContext(talk.session,usIdentity,'npc:elian').relationship,before.relationship);
+ const help=await commitGameplaySession(a.storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'help'},2);
+ const insult=await commitGameplaySession(b.storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'insult'},1);
+ const h=gameplaySocialContext(help.session,usIdentity,'npc:elian'),i=gameplaySocialContext(insult.session,usIdentity,'npc:elian');
+ assert.equal(h.relationship.trust,8);assert.equal(i.relationship.trust,-5);assert.equal(h.memory[0].kind,'help');assert.equal(h.memory[0].tick,510);
+ assert.equal(h.memory.length,1);assert.equal(gameplayConfirmedWorld(help.session,usIdentity).revision,0);
+});
+test('W08.5 social: harm, apology and restitution obey W04.4 without instant forgiveness',async()=>{
+ const {storage}=await openSocialSession();
+ let r=await commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'betrayal'},1);
+ assert.equal(gameplaySocialContext(r.session,usIdentity,'npc:elian').relationship.unresolvedHarm,1);
+ r=await commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'apology'},2);
+ const apology=gameplaySocialContext(r.session,usIdentity,'npc:elian').relationship;assert.equal(apology.unresolvedHarm,1);assert.equal(apology.trust,-34);
+ r=await commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'restitution'},3);
+ assert.equal(gameplaySocialContext(r.session,usIdentity,'npc:elian').relationship.unresolvedHarm,0);
+ const raw=await storage.read();
+ await assert.rejects(commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'restitution'},4),/reparación sin daño/);
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 social: direct private facts enter unified history once at the day boundary',async()=>{
+ const {storage}=await openSocialSession();
+ await commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'help'},1);
+ await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},2);
+ const r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},3);
+ const world=gameplayConfirmedWorld(r.session,usIdentity),v=unifiedWorldView(world);
+ const events=v.chronicle.filter(x=>x.category==='social');
+ assert.equal(world.revision,1);assert.equal(events.length,1);assert.equal(events[0].tick,540);
+ assert.deepEqual(events[0].knownBy,['npc:elian']);assert.equal(unifiedNpcChronicle(world,'npc:sira').length,0);
+ assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:elian').trust,8);
+ assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:sira').trust,0);
+ const loaded=await inspectGameplaySession(await storage.read(),usIdentity);
+ assert.deepEqual(gameplayConfirmedWorld(loaded.session,usIdentity),world);
+});
+test('W08.5 social: stale or fabricated fields and nonlocal observers cannot modify saves',async()=>{
+ const {storage}=await openSocialSession();const raw=await storage.read();
+ for(const a of [{kind:'resolved-social',npcId:'npc:sira',outcome:'help'},{kind:'resolved-social',npcId:'npc:elian',outcome:'love'},{kind:'resolved-social',npcId:'npc:elian',outcome:'help',trust:100},{kind:'resolved-social',npcId:'npc:elian',outcome:'help',evidenceId:'fake'}]){
+  await assert.rejects(commitGameplaySession(storage,usIdentity,a,1));
+ }
+ assert.equal(await storage.read(),raw);
+ const a={kind:'resolved-social',npcId:'npc:elian',outcome:'help'};
+ const r=await commitGameplaySession(storage,usIdentity,a,1),written=await storage.read();
+ assert.equal((await commitGameplaySession(storage,usIdentity,a,1)).status,'duplicate');
+ assert.equal((await commitGameplaySession(storage,usIdentity,{...a,outcome:'insult'},1)).status,'conflict');
+ assert.equal(await storage.read(),written);
+ assert.throws(()=>gameplaySocialContext(r.session,usIdentity,'npc:maela'),/no disponible/);
+});
+test('W08.5 social: recovery rolls back the relationship and its exact-time memory atomically',async()=>{
+ const {storage}=await openSocialSession();
+ await commitGameplaySession(storage,usIdentity,{kind:'resolved-social',npcId:'npc:elian',outcome:'help'},1);
+ const x=JSON.parse(await storage.read());x.primary='damaged';storage.replace(JSON.stringify(x));
+ const raw=await storage.read(),r=await inspectGameplaySession(raw,usIdentity);assert.equal(r.status,'recovery');
+ const recovered=await recoverGameplaySession(storage,usIdentity,1,raw);
+ const context=gameplaySocialContext(recovered.session,usIdentity,'npc:elian');
+ assert.equal(context.tick,480);assert.equal(context.relationship.trust,0);assert.deepEqual(context.memory,[]);
+});
+test('W08.5 social: action ending exactly at closing hour is filed only once in its original day',async()=>{
+ const {storage}=await openSocialSession();let revision=1;
+ for(let i=0;i<5;i++)await commitGameplaySession(storage,usIdentity,{kind:'wait-hour'},revision++);
+ for(let i=0;i<3;i++)await commitGameplaySession(storage,usIdentity,{kind:'wait-quarter'},revision++);
+ const action={kind:'resolved-social',npcId:'npc:elian',outcome:'help'};
+ let r=await commitGameplaySession(storage,usIdentity,action,revision++);
+ assert.equal(gameplaySessionView(r.session,usIdentity).tick,840);
+ assert.throws(()=>gameplaySocialContext(r.session,usIdentity,'npc:elian'),/no disponible/);
+ for(let i=0;i<2;i++)r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},revision++);
+ const v=unifiedWorldView(gameplayConfirmedWorld(r.session,usIdentity));
+ assert.equal(v.chronicle.filter(x=>x.category==='social').length,1);
+ assert.equal(v.chronicle.find(x=>x.category==='social').tick,840);
+});
