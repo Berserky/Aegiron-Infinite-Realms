@@ -232,3 +232,49 @@ test('W05.4 rejects time skips, stale revisions, forged observations and partial
  assert.throws(()=>simAdvance(s,[{...emptyLivingFrame(60),notices:[{opportunityId:'repair-for-supplies',observerId:'npc:elian'}]}]));
  assert.equal(s.revision,0);assert.throws(()=>restoreLivingSimulation({...s,revision:1}));assert.equal(castCanon.routes.length,0);
 });
+
+import {factionProfiles,createFactionMembership,restoreFactionMembership,membershipView,factionView,appendMembershipEvent} from './faction-membership.mjs';
+const factionStart=()=>createFactionMembership('campaign:institutions');
+const factionEvent=(s,patch={})=>({id:'membership:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,npcId:'npc:sira',factionId:'faction:org-puentes',kind:'apply',evidenceId:'membership-proof:'+(s.revision+1),authority:'individual',...patch});
+const factionStep=(s,patch={})=>appendMembershipEvent(s,factionEvent(s,patch),s.revision).nextState;
+test('W06.1 all 19 institutions retain canonical identity, government diversity and initial memberships',()=>{
+ const s=factionStart();assert.equal(factionProfiles.length,19);assert.equal(factionProfiles.filter(f=>f.kind==='government').length,6);
+ assert.deepEqual(membershipView(s,'npc:sira'),[]);assert.equal(membershipView(s,'npc:maela')[0].factionId,'faction:gov-val');
+ assert.equal(factionView(s,'faction:org-puentes').activeCount,1);assert.ok(factionProfiles.every(f=>factionView(s,f.id).leaderId===null));
+});
+test('W06.1 joining an organization requires distinct application and institutional admission',()=>{
+ const s=factionStart();assert.throws(()=>factionStep(s,{kind:'admit',authority:'institution'}));
+ const n=factionStep(s);assert.equal(membershipView(n,'npc:sira')[0].status,'applicant');assert.equal(factionView(n,'faction:org-puentes').activeCount,1);
+ assert.throws(()=>factionStep(n,{kind:'admit'}));const m=factionStep(n,{kind:'admit',authority:'institution'});assert.equal(factionView(m,'faction:org-puentes').activeCount,2);
+ assert.deepEqual(membershipView(s,'npc:sira'),[]);assert.equal(castCanon.characters.find(n=>n.id==='npc:sira').factionId,null);
+});
+test('W06.1 faith is voluntary and does not erase existing affiliations',()=>{
+ let s=factionStart();s=factionStep(s,{npcId:'npc:maela',factionId:'faction:faith-lumbre'});
+ assert.equal(membershipView(s,'npc:maela').length,2);assert.equal(factionView(s,'faction:faith-lumbre').activeCount,2);
+ assert.throws(()=>factionStep(s,{npcId:'npc:maela',factionId:'faction:faith-lumbre',kind:'review',authority:'institution'}));
+ s=factionStep(s,{npcId:'npc:maela',factionId:'faction:faith-lumbre',kind:'resign'});assert.equal(factionView(s,'faction:faith-lumbre').activeCount,1);
+ assert.equal(factionView(s,'faction:gov-val').activeCount,1);
+});
+test('W06.1 government appointment and resignation are distinct from organizational membership',()=>{
+ let s=factionStart();const p={npcId:'npc:maela',factionId:'faction:gov-khar'};s=factionStep(s,p);
+ assert.throws(()=>factionStep(s,{...p,kind:'admit',authority:'institution'}));
+ s=factionStep(s,{npcId:'npc:maela',factionId:'faction:gov-val',kind:'resign'});
+ assert.equal(factionView(s,'faction:gov-val').activeCount,1);
+ s=factionStep(s,{npcId:'npc:maela',factionId:'faction:gov-val',kind:'release',authority:'institution'});
+ s=factionStep(s,{...p,kind:'admit',authority:'institution'});assert.equal(factionView(s,'faction:gov-khar').activeCount,1);
+});
+test('W06.1 allegations cannot automatically expel a member and clearance is possible',()=>{
+ let s=factionStart(),p={npcId:'npc:taren',factionId:'faction:org-puentes'};
+ assert.throws(()=>factionStep(s,{...p,kind:'dismiss',authority:'institution'}));
+ s=factionStep(s,{...p,kind:'review',authority:'institution'});assert.equal(factionView(s,p.factionId).activeCount,1);
+ let cleared=factionStep(s,{...p,kind:'clear',authority:'institution'});assert.equal(membershipView(cleared,p.npcId)[0].status,'member');
+ s=factionStep(s,{...p,kind:'dismiss',authority:'institution'});assert.equal(factionView(s,p.factionId).activeCount,0);assert.equal(membershipView(s,p.npcId)[0].status,'dismissed');
+});
+test('W06.1 replay is deterministic and rejects stale writes, reused proof, fabricated IDs and incompatible authority',()=>{
+ const s=factionStart(),e=factionEvent(s),n=appendMembershipEvent(s,e,0).nextState;
+ assert.equal(appendMembershipEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendMembershipEvent(n,{...e,kind:'withdraw'},0));
+ assert.throws(()=>appendMembershipEvent(n,factionEvent(n),0));
+ for(const p of [{npcId:'npc:unknown'},{factionId:'faction:fake'},{kind:'admit'},{kind:'withdraw',evidenceId:e.evidenceId},{tick:0},{kind:'promote'}])assert.throws(()=>factionStep(n,p));
+ assert.deepEqual(membershipView(restoreFactionMembership(JSON.parse(JSON.stringify(n))),'npc:sira'),membershipView(n,'npc:sira'));
+ assert.ok(Object.isFrozen(n.events[0]));assert.equal(castCanon.routes.length,0);
+});
