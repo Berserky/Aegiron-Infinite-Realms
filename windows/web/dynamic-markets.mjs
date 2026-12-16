@@ -39,12 +39,21 @@ function quote(economy,marketId,commodityId,tick,view){
  const saleCapacity=Math.max(0,Math.min(economicStockLimit-stock,Math.floor(account.copper/sellUnitCopper)));
  return {marketId,commodityId,tick,stock,demand,unitCopper,available:stock>0,sellUnitCopper,saleCapacity};
 }
+// Only module-owned, deeply frozen journals are eligible for reuse. Foreign/JSON
+// snapshots always undergo a full replay; the cache is neither persisted nor authoritative.
+const verifiedMarkets=new WeakMap();
+function remember(s,r){const next=freeze(s);verifiedMarkets.set(next,r);return next;}
 function replay(s){
+ if(verifiedMarkets.has(s))return verifiedMarkets.get(s);
  if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
- let economy=createEconomy(s.campaignId,s.startTick),last=s.startTick,seq=0;
- const seen=new Set(),proofs=new Set(),receipts=[];
- for(const e of s.events){
-  if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX))fail('evento inválido');
+ let r={economy:createEconomy(s.campaignId,s.startTick),last:s.startTick,seq:0,seen:new Set(),proofs:new Set(),receipts:[]};
+ for(const e of s.events)r=applyMarketEvent(r,e);
+ return r;
+}
+function applyMarketEvent(r,e){
+ let {economy,last,seq}=r;
+ const {seen,proofs}=r,receipts=[...r.receipts];
+ if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==seq+1||!int(e.tick,last,MAX))fail('evento inválido');
   let kind,payload;
   if(e.kind==='resource'){
    if(!exact(e.payload,['kind','payload'])||!['produce','consume','transfer','dispatch','arrive','delay','loss'].includes(e.payload.kind))fail('operación de recursos inválida');
@@ -73,14 +82,17 @@ function replay(s){
    receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.sellUnitCopper});
   }else fail('transición desconocida');
   economy=appendEconomicEvent(economy,{id:e.id,seq:economy.revision+1,tick:e.tick,kind,payload,evidenceId:e.evidenceId},economy.revision).nextState;
-  seen.add(e.id);proofs.add(e.evidenceId);last=e.tick;
- }
- return {economy,last,receipts};
+ // The prior cached projection may be used by another branch or retry. Never mutate it.
+ return {economy,last:e.tick,seq:e.seq,seen:new Set([...seen,e.id]),proofs:new Set([...proofs,e.evidenceId]),receipts};
 }
 export function createDynamicMarkets(campaignId,startTick=0){
- const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};return remember(s,replay(s));
 }
-export function restoreDynamicMarkets(s){replay(s);return freeze(clone(s))}
+export function restoreDynamicMarkets(s){
+ const r=replay(s);
+ // The derived state is independent of caller-owned mutable event objects.
+ return remember(clone(s),r);
+}
 export function marketQuote(s,marketId,commodityId,tick){
  const {economy,last}=replay(s);if(!int(tick,last,MAX))fail('reloj inválido');return freeze(quote(economy,marketId,commodityId,tick));
 }
@@ -90,7 +102,7 @@ export function dynamicMarketView(s,tick){
  return freeze({tick,economy:v,quotes:markets.flatMap(m=>commodities.map(g=>quote(economy,m.id,g.id,tick,v))),receipts});
 }
 export function appendMarketEvent(s,e,expectedRevision){
- replay(s);if(!exact(e,keys))fail('campos de evento');
+ const r=replay(s);if(!exact(e,keys))fail('campos de evento');
  const prior=s.events.find(x=>x.id===e.id);
  if(prior){
   const equal=(a,b)=>a===b||a&&b&&typeof a==='object'&&typeof b==='object'&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
@@ -98,5 +110,9 @@ export function appendMarketEvent(s,e,expectedRevision){
   return {nextState:restoreDynamicMarkets(s),outcome:'duplicate'};
  }
  if(expectedRevision!==s.revision)fail('revisión obsoleta');
- return {nextState:restoreDynamicMarkets({...s,revision:s.revision+1,events:[...s.events,e]}),outcome:'applied'};
+ if(s.revision>=2000)fail('estado incompatible');
+ const next=applyMarketEvent(r,e);
+ // A foreign journal may be mutable. Copy it before owning the new snapshot.
+ const base=verifiedMarkets.has(s)?s:clone(s);
+ return {nextState:remember({...base,revision:base.revision+1,events:[...base.events,clone(e)]},next),outcome:'applied'};
 }

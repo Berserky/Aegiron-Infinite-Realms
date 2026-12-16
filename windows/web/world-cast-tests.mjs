@@ -1583,3 +1583,22 @@ test('W08.5 travel: exported journal replays arrival and explicit recovery resto
  assert.equal((await recoverCanonicalCampaign(target,usIdentity,rec.revision,rec.token)).status,'committed');
  const restored=await candidateView(target);assert.equal(restored.scene.location.id,localMarketPlace);assert.equal(restored.scene.tick,before.scene.tick);assert.equal(restored.travel.history.length,0);assert.deepEqual(restored.wallet,before.wallet);
 });
+
+// Regression: incremental market derivation is a disposable projection, never a second ledger.
+test('W08.5 market replay: owned snapshots, cold restore, branches and invalid events preserve identical results',()=>{
+ const base=marketStart();let hot=base;
+ for(let i=0;i<24;i++)hot=marketResource(hot,'consume',{accountId:'reserve:val',commodityId:'grain',quantity:1});
+ const raw=JSON.parse(JSON.stringify(hot)),tick=hot.events.at(-1).tick;
+ assert.deepEqual(dynamicMarketView(hot,tick),dynamicMarketView(raw,tick));
+ const sibling=marketResource(hot,'consume',{accountId:'reserve:val',commodityId:'water',quantity:1});
+ const other=marketResource(raw,'consume',{accountId:'reserve:val',commodityId:'wood',quantity:1});
+ assert.deepEqual(dynamicMarketView(sibling,sibling.events.at(-1).tick),dynamicMarketView(JSON.parse(JSON.stringify(sibling)),sibling.events.at(-1).tick));
+ assert.deepEqual(dynamicMarketView(other,other.events.at(-1).tick),dynamicMarketView(JSON.parse(JSON.stringify(other)),other.events.at(-1).tick));
+ assert.deepEqual(dynamicMarketView(hot,tick),dynamicMarketView(raw,tick));
+ assert.throws(()=>marketResource(hot,'produce',{accountId:'reserve:val',commodityId:'grain',quantity:1}));
+ const tampered=JSON.parse(JSON.stringify(hot));tampered.events[0].payload.payload.quantity=-1;
+ assert.throws(()=>dynamicMarketView(tampered,tick));
+ const shallow=Object.freeze(tampered);assert.throws(()=>dynamicMarketView(shallow,tick));
+ assert.deepEqual(dynamicMarketView(hot,tick),dynamicMarketView(raw,tick));
+ assert.equal(dynamicMarketView(base,0).economy.shortages.length,0);
+});
