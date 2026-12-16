@@ -466,3 +466,44 @@ test('W07.1 replay isolates campaigns and rejects duplicated proof, stale revisi
  assert.throws(()=>appendEconomicEvent(n,econEvent(n,'produce',e.payload),0));assert.throws(()=>econStep(n,'produce',e.payload,{tick:0}));
  assert.deepEqual(econView(restoreEconomy(JSON.parse(JSON.stringify(n)))),econView(n));assert.ok(Object.isFrozen(n.events[0].payload));assert.equal(econAccount(s,'market:val').stock.grain,60);
 });
+
+import {createDynamicMarkets,restoreDynamicMarkets,marketQuote,dynamicMarketView,appendMarketEvent} from './dynamic-markets.mjs';
+const marketStart=()=>createDynamicMarkets('campaign:markets');
+const marketEvent=(s,kind,payload,patch={})=>({id:'market-event:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,kind,payload,evidenceId:'market-proof:'+(s.revision+1),...patch});
+const marketStep=(s,kind,payload,patch)=>appendMarketEvent(s,marketEvent(s,kind,payload,patch),s.revision).nextState;
+const marketResource=(s,kind,payload,patch)=>marketStep(s,'resource',{kind,payload},patch);
+const marketBuy={marketId:'market:val',buyerId:'reserve:val',commodityId:'grain',quantity:5,maxUnitCopper:8};
+test('W07.2 forty-eight local quotes reflect regional availability and canonical commodities',()=>{
+ const s=marketStart(),v=dynamicMarketView(s,0);assert.equal(v.quotes.length,48);
+ assert.equal(marketQuote(s,'market:val','grain',0).unitCopper,4);assert.equal(marketQuote(s,'market:khar','grain',0).unitCopper,14);
+ assert.throws(()=>marketQuote(s,'reserve:val','grain',0));assert.throws(()=>marketQuote(s,'market:val','fake',0));
+});
+test('W07.2 consumption and scarcity increase local prices while production restores supply',()=>{
+ let s=marketStart();s=marketResource(s,'consume',{accountId:'market:val',commodityId:'grain',quantity:50});
+ const q=marketQuote(s,'market:val','grain',1);assert.equal(q.stock,10);assert.equal(q.demand,50);assert.equal(q.unitCopper,22);
+ assert.equal(marketQuote(s,'market:khar','grain',1).unitCopper,14);
+ s=marketResource(s,'produce',{accountId:'market:val',commodityId:'grain',quantity:30});assert.equal(marketQuote(s,'market:val','grain',2).unitCopper,16);
+});
+test('W07.2 demand ages out after seven game days without creating new inventory',()=>{
+ let s=marketStart();s=marketResource(s,'consume',{accountId:'reserve:val',commodityId:'grain',quantity:100});
+ const before=marketQuote(s,'market:val','grain',1),after=marketQuote(s,'market:val','grain',1+7*1440);
+ assert.equal(before.stock,after.stock);assert.equal(before.demand,100);assert.equal(after.demand,0);assert.equal(before.unitCopper,12);assert.equal(after.unitCopper,4);
+});
+test('W07.2 a purchase uses current deterministic price and conserves stock and money',()=>{
+ const s=marketStart(),n=marketStep(s,'purchase',marketBuy),v=dynamicMarketView(n,1),old=dynamicMarketView(s,0);
+ assert.equal(v.receipts[0].unitCopper,4);assert.equal(v.receipts[0].totalCopper,20);assert.deepEqual(v.economy.totalStock,old.economy.totalStock);assert.equal(v.economy.totalCopper,old.economy.totalCopper);
+ assert.equal(v.economy.accounts.find(a=>a.id==='reserve:val').copper,980);
+ assert.throws(()=>marketStep(s,'purchase',{...marketBuy,maxUnitCopper:3}));assert.throws(()=>marketStep(s,'purchase',{...marketBuy,buyerId:'reserve:khar'}));
+ assert.throws(()=>marketStep(s,'purchase',{...marketBuy,unitCopper:1}));assert.throws(()=>marketResource(s,'trade',{}));
+});
+test('W07.2 zero inventory cannot be bought and price limits remain bounded under extreme shortage',()=>{
+ let s=marketStart();s=marketResource(s,'consume',{accountId:'market:val',commodityId:'grain',quantity:1000000});
+ const q=marketQuote(s,'market:val','grain',1);assert.equal(q.stock,0);assert.equal(q.available,false);assert.equal(q.unitCopper,24);
+ assert.throws(()=>marketStep(s,'purchase',{...marketBuy,maxUnitCopper:100}));assert.equal(dynamicMarketView(s,1).economy.shortages[0].unmet,999940);
+});
+test('W07.2 deterministic replay rejects stale quote limits, duplicate proof and incompatible revisions',()=>{
+ const s=marketStart(),e=marketEvent(s,'purchase',marketBuy),n=appendMarketEvent(s,e,0).nextState;
+ assert.equal(appendMarketEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendMarketEvent(n,{...e,payload:{...marketBuy,quantity:6}},0));
+ assert.throws(()=>appendMarketEvent(n,marketEvent(n,'purchase',marketBuy),0));assert.throws(()=>marketStep(n,'purchase',marketBuy,{evidenceId:e.evidenceId}));
+ assert.deepEqual(dynamicMarketView(restoreDynamicMarkets(JSON.parse(JSON.stringify(n))),1),dynamicMarketView(n,1));assert.equal(dynamicMarketView(s,0).receipts.length,0);
+});
