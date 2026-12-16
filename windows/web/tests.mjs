@@ -258,3 +258,35 @@ test('DM Evolution uses actual danger for contextual difficulty',()=>{const c=di
 test('DM Evolution focuses on explicitly mentioned NPCs and preserves player authority',()=>{const c=societyHero(),q=JSON.parse(worldPrompt(c,'Hablo con Mara'));assert.equal(q.people[0].name,'Mara');assert.equal(q.arbiter.focus[0].name,'Mara');assert.equal(q.arbiter.authority,'intención, no resultado');assert.match(validateNarration(c,{text:'Decides aceptar el trato.'}),/acción del héroe/);assert.match(validateNarration(c,{text:'Elian te entrega las llaves.'}),/concesión/);});
 test('DM Evolution rejects invalid or absent proposed targets and mixed pending world effects',()=>{const c=societyHero(),x={location:'start',text:'Intentas examinar el lugar.'};assert.throws(()=>progressionReply(c,{...x,check:{skill:'Inexistente',dc:15}},'Examino'),/mecánica/);assert.throws(()=>progressionReply(c,{...x,check:{skill:'Persuasión',dc:15,target:'Inexistente'}},'Convencer'),/no está presente/);assert.throws(()=>progressionReply(c,{...x,check:{skill:'Investigación',dc:15},quests:[{title:'Recompensa',detail:'Gratis'}]},'Examino'),/prueba pendiente/);assert.throws(()=>progressionReply(c,{...x,battle:{enemy:'rival',target:'Inexistente'}},'Ataco'),/no está presente/);});
 test('DM Evolution pending mechanics cannot commit NPCs, quests, map or social rewards',()=>{const c=societyHero(),g=c.living;const before={places:g.places.length,npcs:g.npcs.length,quests:g.quests.length};const reply=commitReply(c,{location:'start',text:'Intentas abrir un cofre; aparece el viajero Aldren.',check:{skill:'Investigación',dc:15},npcs:[{name:'Aldren'}],discover:[{name:'Cofre'}],quests:[{title:'Regalo',detail:'Gratis'}]});assert.equal(reply.directive.kind,'check');assert.deepEqual({places:g.places.length,npcs:g.npcs.length,quests:g.quests.length},before);assert.equal(g.choices.length,0);assert.match(validateNarration(c,{text:'Recibes 20 PO.'},true),/recursos/);});
+
+test('Choice integrity: rival targets must be living local NPCs; generic creatures remain valid',()=>{
+ const c=societyHero(),g=living(c);
+ commitReply(c,{location:'start',text:'La tensión crece.',choices:[
+ {kind:'battle',enemy:'rival',target:'elian',label:'Desafiar',action:'Ataco a Elian'},
+ {kind:'battle',enemy:'rival',target:'Fantasma inexistente',label:'Luchar',action:'Ataco al desconocido'},
+ {kind:'battle',enemy:'lobo',target:'Lobo gris',label:'Defenderme',action:'Me defiendo del lobo'}
+ ]});
+ assert.equal(g.choices.length,2);assert.equal(g.choices[0].target,'Elian');
+ g.npcs.find(n=>n.id==='elian').profile.hp=0;
+ assert.ok(!options(c).some(x=>x.kind==='battle'&&x.enemy==='rival'));
+ assert.ok(options(c).some(x=>x.enemy==='lobo'));
+});
+test('Choice integrity: saved choices are validated after restoring health and location',()=>{
+ const c=societyHero(),g=living(c);
+ g.choices=[{kind:'skill',skill:'Persuasión',dc:15,target:'Mara',label:'Convencer',action:'Convenzo a Mara'},{kind:'battle',enemy:'rival',target:'Elian',label:'Desafiar',action:'Ataco a Elian'}];
+ g.npcs.find(n=>n.id==='elian').profile.hp=0;
+ const copy=societyHero();restoreLiving(copy,JSON.parse(JSON.stringify(g)));
+ assert.equal(copy.living.choices.length,1);assert.equal(copy.living.choices[0].target,'Mara');
+ assert.equal(copy.living.npcs.find(n=>n.id==='elian').profile.hp,0);
+});
+test('Choice integrity: equivalent actions appear only once and stale skill targets disappear',()=>{
+ const c=societyHero(),g=living(c);
+ commitReply(c,{location:'start',text:'Mara espera tu respuesta.',choices:[
+ {kind:'action',label:'Conversar',action:'Hablo con Mara'},
+ {kind:'action',label:'Otra conversación',action:'Hablo con Mara!'},
+ {kind:'skill',skill:'Persuasión',dc:15,target:'Mara',label:'Convencer',action:'Convenzo a Mara'}
+ ]});
+ assert.equal(g.choices.length,2);assert.equal(options(c).filter(x=>x.action==='Hablo con Mara').length,1);
+ g.npcs.find(n=>n.id==='mara').location='square';
+ assert.ok(!options(c).some(x=>x.kind==='skill'&&x.target==='Mara'));
+});
