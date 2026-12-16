@@ -24,7 +24,7 @@ const hasNpc=x=>byId.has(x);
 const textId=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9:_-]{0,100}$/.test(x);
 export function emptyLivingFrame(tick){return {tick,signals:[],notices:[],social:[]}}
 function initial(s){
- return {tick:s.startTick,day:Math.floor(s.startTick/DAY),agenda:createAgendas(s.campaignId,s.startTick),social:createContinuity(s.heroId),dynamics:createDynamics(s.campaignId,s.startTick),people:npcs.map(n=>({npcId:n.id,placeId:plannedRoutine(n.id,s.startTick%DAY).placeId,energy:80,attempted:[]})),lastActions:[]};
+ return {tick:s.startTick,day:Math.floor(s.startTick/DAY),agenda:createAgendas(s.campaignId,s.startTick),social:createContinuity(s.heroId),dynamics:createDynamics(s.campaignId,s.startTick),people:npcs.map(n=>({npcId:n.id,placeId:plannedRoutine(n.id,s.startTick%DAY).placeId,energy:80,attempted:[]})),lastActions:[],consequenceActions:[]};
 }
 function validateFrame(f,r){
  if(!exact(f,frameKeys)||f.tick!==r.tick+HOUR||!Array.isArray(f.signals)||f.signals.length>28||!Array.isArray(f.notices)||f.notices.length>8||!Array.isArray(f.social)||f.social.length>8)fail('frame inválido');
@@ -83,7 +83,7 @@ function applyFrame(r,f){
   if(occupied.has(p.npcId))continue;
   const candidates=agendaInitiatives(r.agenda,p.npcId,tick);
   const ids=new Set(candidates.map(a=>a.actionId)),profile=autonomyProfiles.find(x=>x.id===p.npcId);
-  const excluded=profile.actions.filter(a=>!ids.has(a.id)&&!urgent.has(a.id)).map(a=>a.id);
+  const excluded=profile.actions.filter(a=>!ids.has(a.id)&&!urgent.has(a.id)&&a.id!=='review-supply-shortfall').map(a=>a.id);
   const decision=proposeNpcDecision({npcId:p.npcId,tick,placeId:p.placeId,energy:p.energy,observations:f.signals.filter(x=>x.npcId===p.npcId).map(x=>({tag:x.tag,observerId:p.npcId,observedTick:tick})),completedToday:[...new Set([...p.attempted,...excluded])],socialState:null,visitorId:null});
   if(decision.kind!=='initiative')continue;
   const a=decision.action,goal=candidates.find(x=>x.actionId===a.id);
@@ -95,6 +95,7 @@ function applyFrame(r,f){
    r.agenda=appendAgendaOutcome(r.agenda,{id:'sim:agenda:'+seq,seq,tick,npcId:p.npcId,goalIndex:goal.goalIndex,kind:'succeeded',actionId:a.id,evidenceId:'sim:prep:'+seq},r.agenda.revision).nextState;
   }
   r.lastActions.push({npcId:p.npcId,kind:resolved?'prepared':'requires-resolution',actionId:a.id});
+  if(a.id==='review-supply-shortfall')r.consequenceActions.push({tick,npcId:p.npcId,actionId:a.id,kind:'requires-resolution'});
  }
  r.tick=tick;return r;
 }
@@ -114,5 +115,5 @@ export function advanceLivingSimulation(s,frames,expectedRevision){
 }
 export function livingSimulationView(s){
  const r=replay(s);
- return freeze({tick:r.tick,day:r.day,people:r.people.map(p=>({...p,agendas:agendaView(r.agenda,p.npcId,r.tick)})),agreements:dynamicsView(r.dynamics,r.tick),lastActions:r.lastActions,relationships:npcs.flatMap(a=>npcs.filter(b=>b.id!==a.id).map(b=>relationshipView(r.social,a.id,b.id)))});
+ return freeze({tick:r.tick,day:r.day,people:r.people.map(p=>({...p,agendas:agendaView(r.agenda,p.npcId,r.tick)})),agreements:dynamicsView(r.dynamics,r.tick),lastActions:r.lastActions,consequenceActions:r.consequenceActions,relationships:npcs.flatMap(a=>npcs.filter(b=>b.id!==a.id).map(b=>relationshipView(r.social,a.id,b.id)))});
 }

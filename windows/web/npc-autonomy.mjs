@@ -9,12 +9,12 @@ const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Obj
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
 const token=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
-const tags=['disputed-record','wages-due','unsafe-work','fair-contract','coercive-contract','low-stores','urgent-guest'];
+const tags=['disputed-record','wages-due','unsafe-work','fair-contract','coercive-contract','low-stores','urgent-guest','regional-supply-report'];
 // A typed repertoire connects each possible initiative to one of the individual's actual goals.
 // These are intents (review, ask, refuse, prepare), not guaranteed outcomes or resource transfers.
 const a=(id,goal,signal,base,effort,requires=[],blocks=[])=>({id,goal,signal,base,effort,requires,blocks});
 export const autonomyProfiles=freeze([
- {id:'npc:maela',actions:[a('audit-record',0,'disputed-record',55,2,['disputed-record']),a('prepare-tribunal-case',1,null,24,2)]},
+ {id:'npc:maela',actions:[a('audit-record',0,'disputed-record',55,2,['disputed-record']),a('prepare-tribunal-case',1,null,24,2),a('review-supply-shortfall',0,'regional-supply-report',60,1,['regional-supply-report'])]},
  {id:'npc:taren',actions:[a('request-wages',0,'wages-due',54,2,['wages-due']),a('halt-unsafe-work',0,'unsafe-work',90,1,['unsafe-work']),a('plan-workshop',1,null,24,2,[],['unsafe-work'])]},
  {id:'npc:sira',actions:[a('inspect-equipment',0,null,24,1),a('review-contract',1,'fair-contract',52,2,['fair-contract'],['coercive-contract']),a('refuse-coercion',1,'coercive-contract',92,1,['coercive-contract'])]},
  {id:'npc:elian',actions:[a('inventory-stores',0,null,24,1),a('request-supplies',0,'low-stores',55,2,['low-stores']),a('offer-guest-assistance',0,'urgent-guest',75,1,['urgent-guest'])]}
@@ -37,7 +37,7 @@ export function validateAutonomyProfiles(profiles){
  return true;
 }
 validateAutonomyProfiles(autonomyProfiles);
-const allowed=freeze({'npc:maela':['disputed-record'],'npc:taren':['wages-due','unsafe-work'],'npc:sira':['fair-contract','coercive-contract'],'npc:elian':['low-stores','urgent-guest']});
+const allowed=freeze({'npc:maela':['disputed-record','regional-supply-report'],'npc:taren':['wages-due','unsafe-work'],'npc:sira':['fair-contract','coercive-contract'],'npc:elian':['low-stores','urgent-guest']});
 function checkInput(i){
  if(!exact(i,['npcId','tick','placeId','energy','observations','completedToday','socialState','visitorId'])||!idSet.has(i.npcId)||!int(i.tick,0,Number.MAX_SAFE_INTEGER)||!int(i.energy,0,100)||!Array.isArray(i.observations)||i.observations.length>16||!Array.isArray(i.completedToday)||i.completedToday.length>16)fail('contexto');
  if(!castCanon.locations.some(p=>p.id===i.placeId))fail('ubicación');

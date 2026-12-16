@@ -71,7 +71,7 @@ import {autonomyProfiles,validateAutonomyProfiles,proposeNpcDecision} from './np
 const npcContext=(npcId,placeId,tick=750,patch={})=>({npcId,placeId,tick,energy:80,observations:[],completedToday:[],socialState:null,visitorId:null,...patch});
 const observed=(npcId,tick,...tags)=>tags.map(tag=>({tag,observerId:npcId,observedTick:tick}));
 test('W05.1 each inhabitant has a distinct validated repertoire tied to personal goals',()=>{
- assert.equal(validateAutonomyProfiles(autonomyProfiles),true);assert.equal(new Set(autonomyProfiles.flatMap(x=>x.actions.map(a=>a.id))).size,11);
+ assert.equal(validateAutonomyProfiles(autonomyProfiles),true);assert.equal(new Set(autonomyProfiles.flatMap(x=>x.actions.map(a=>a.id))).size,12);
  const bad=structuredClone(autonomyProfiles);bad[0].actions[0].goal=99;assert.throws(()=>validateAutonomyProfiles(bad));
 });
 test('W05.1 characters propose different initiatives even without a player',()=>{
@@ -643,4 +643,51 @@ test('W08.1 replay from the sole day journal is deterministic and independent ac
  assert.deepEqual(unifiedWorldView(a),unifiedWorldView(b));
  assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(a)))),unifiedWorldView(a));
  assert.ok(Object.isFrozen(a.days[0].economy));assert.equal(unifiedWorldView(createUnifiedWorld('campaign:other','hero:other')).tick,0);
+});
+
+import {deriveRegionalPriorities,regionalShortageSignal} from './world-consequences.mjs';
+const uwShortageDay=()=>{
+ const d=emptyWorldDay(1440);
+ d.economy.freight=[
+ {kind:'dispatch',payload:freightPayload({shipmentId:'cargo:reserve-water',fromId:'reserve:val',toId:'reserve:khar',commodityId:'water',quantity:20}),evidenceId:'verified:reserve-water'},
+ {kind:'dispatch',payload:freightPayload({shipmentId:'cargo:market-water',commodityId:'water',quantity:12}),evidenceId:'verified:market-water'}
+ ];return d;
+};
+test('W08.2 local supply crisis produces an institutional priority but not an automatic decree',()=>{
+ const v=unifiedWorldView(uwStep(uwStart(),[uwShortageDay()]));
+ const p=v.consequences.priorities.find(x=>x.regionId==='region:val');
+ assert.equal(p.unmet,3);assert.equal(p.status,'proposed');assert.equal(p.requiresResolution,true);
+ assert.equal(v.consequences.notices.length,0);assert.equal(v.consequences.npcInitiatives.length,0);
+ assert.equal(v.institutions.institutions.find(x=>x.id==='faction:gov-val').charterVersion,1);
+});
+test('W08.2 prior day local report can trigger Maela initiative without inventing a disputed account',()=>{
+ const v=unifiedWorldView(uwStep(uwStart(),[uwShortageDay(),emptyWorldDay(2880)]));
+ assert.equal(v.consequences.notices.length,1);const n=v.consequences.notices[0];
+ assert.equal(n.sourceTick,1440);assert.equal(n.tick,2160);assert.equal(n.signal.npcId,'npc:maela');
+ assert.ok(v.consequences.npcInitiatives.some(x=>x.tick===2160&&x.actionId==='review-supply-shortfall'));
+ assert.ok(v.consequences.npcInitiatives.every(x=>x.npcId==='npc:maela'&&x.kind==='requires-resolution'));
+ assert.equal(v.living.people.find(x=>x.npcId==='npc:maela').agendas[0].progress,0);
+});
+test('W08.2 closed institutions cannot issue a modeled audit notice or receive an active priority',()=>{
+ const d=uwShortageDay();d.institutions=[{kind:'collapse',payload:{factionId:'faction:gov-val',procedure:'verified-institutional-failure',reason:'Cierre institucional documentado'},evidenceId:'verified:closure'}];
+ const v=unifiedWorldView(uwStep(uwStart(),[d,emptyWorldDay(2880)]));
+ assert.equal(v.consequences.notices.length,0);assert.equal(v.consequences.npcInitiatives.length,0);
+ assert.equal(v.consequences.priorities.find(x=>x.regionId==='region:val').status,'unassigned');
+});
+test('W08.2 regional priorities are scoped and do not change political status or treasury',()=>{
+ const v=unifiedWorldView(uwStart());
+ const report={tick:1440,regions:[{regionId:'region:khar',unmet:4,shortageDays:3,status:'crisis'}]};
+ const p=deriveRegionalPriorities(report,v.institutions);
+ assert.equal(p.length,1);assert.equal(p[0].factionId,'faction:gov-khar');assert.equal(p[0].severity,'critical');
+ assert.equal(v.economy.markets.economy.totalCopper,18000);assert.equal(v.consequences.notices.length,0);
+});
+test('W08.2 external callers cannot inject derived supply notices',()=>{
+ const d=emptyWorldDay(1440);d.npcHours=[{tick:720,signals:[{npcId:'npc:maela',tag:regionalShortageSignal}],notices:[],social:[]}];
+ assert.throws(()=>uwStep(uwStart(),[d]),/reservada/);
+});
+test('W08.2 derived consequences are replayable from the world journal, not separate mutable facts',()=>{
+ const s=uwStart(),d=[uwShortageDay(),emptyWorldDay(2880)],a=uwStep(s,d),b=uwStep(uwStep(s,d.slice(0,1)),d.slice(1));
+ assert.deepEqual(unifiedWorldView(a).consequences,unifiedWorldView(b).consequences);
+ assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(a)))).consequences,unifiedWorldView(a).consequences);
+ assert.equal(a.days[1].npcHours.length,0);
 });

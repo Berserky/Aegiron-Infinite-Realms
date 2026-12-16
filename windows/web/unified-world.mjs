@@ -2,6 +2,7 @@
 // Experimental composition; no production save, background execution or narrator authority.
 // Cross-domain consequences must be explicitly implemented, not inferred by the coordinator.
 import {castCanon} from './world-cast.mjs';
+import {deriveAuditNotice,deriveRegionalPriorities,regionalShortageSignal} from './world-consequences.mjs';
 import {createLivingSimulation,emptyLivingFrame,livingSimulationView} from './living-simulation.mjs';
 import {createEconomicSimulation,emptyEconomicDay,economicSimulationView} from './economic-simulation.mjs';
 import {createFactionEvolution,factionEvolutionView} from './faction-evolution.mjs';
@@ -30,6 +31,7 @@ function compose(s){
   const overrides=new Map();
   for(const f of d.npcHours){
    if(!exact(f,['tick','signals','notices','social'])||!int(f.tick,tick+HOUR,d.tick)||f.tick%HOUR!==0||overrides.has(f.tick)||!Array.isArray(f.social))fail('hora incompatible');
+   if(Array.isArray(f.signals)&&f.signals.some(x=>x?.tag===regionalShortageSignal))fail('señal reservada al motor');
    for(const e of f.social)proof(e?.evidenceId);
    overrides.set(f.tick,f);
   }
@@ -45,11 +47,24 @@ function compose(s){
   tick=d.tick;
  }
  // Child views replay and validate their own domain rules; only the parent day journal is stored.
- const l=livingSimulationView({...living,revision:hours.length,frames:hours});
  const e=economicSimulationView({...economic,revision:days.length,frames:days});
  const f=factionEvolutionView({...factions,revision:events.length,events},tick);
+ const notices=[];
+ for(const report of e.days){
+  if(report.tick+DAY>tick||!report.regions.some(r=>r.regionId==='region:val'&&r.unmet>0))continue;
+  const priorEvents=events.filter(x=>x.tick<=report.tick);
+  const previousInstitutions=factionEvolutionView({...factions,revision:priorEvents.length,events:priorEvents},report.tick);
+  const notice=deriveAuditNotice(report,previousInstitutions);
+  if(notice){
+   const index=(notice.tick-s.startTick)/HOUR-1,frame=hours[index];
+   hours[index]={...frame,signals:[...frame.signals,notice.signal]};
+   notices.push(notice);
+  }
+ }
+ const l=livingSimulationView({...living,revision:hours.length,frames:hours});
+ const consequences={notices,priorities:deriveRegionalPriorities(e.days.at(-1),f),npcInitiatives:l.consequenceActions};
  if(l.tick!==tick||e.tick!==tick||f.tick!==tick)fail('relojes divergentes');
- return freeze({campaignId:s.campaignId,heroId:s.heroId,tick,revision:s.revision,living:l,economy:e,institutions:f});
+ return freeze({campaignId:s.campaignId,heroId:s.heroId,tick,revision:s.revision,living:l,economy:e,institutions:f,consequences});
 }
 export function createUnifiedWorld(campaignId,heroId,startTick=0){
  const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,heroId,startTick,revision:0,days:[]};compose(s);return freeze(s);
