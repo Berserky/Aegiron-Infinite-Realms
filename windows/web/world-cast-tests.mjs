@@ -841,3 +841,64 @@ test('W08.5 world-day limit does not replace or extend existing journal',async()
  assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:14})).status,'limit');
  assert.equal(await storage.read(),raw);
 });
+
+import {startGameplaySession,inspectGameplaySession,commitGameplaySession,gameplaySessionView,recoverGameplaySession} from './gameplay-session.mjs';
+const clockPlace='place:ultima-lumbre';
+test('W08.5 clock: minutes and the day boundary remain separate and replay after reload',async()=>{
+ const storage=usStorage();let r=await startGameplaySession(storage,usIdentity,clockPlace);
+ assert.equal(r.status,'committed');assert.equal(gameplaySessionView(r.session,usIdentity).tick,0);
+ r=await commitGameplaySession(storage,usIdentity,{kind:'wait-quarter'},0);
+ assert.equal(r.status,'committed');assert.equal(gameplaySessionView(r.session,usIdentity).tick,15);
+ assert.equal(gameplaySessionView(r.session,usIdentity).worldTick,0);
+ for(let i=1;i<=3;i++){r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},i);assert.equal(r.status,'committed');}
+ const reload=await inspectGameplaySession(await storage.read(),usIdentity),v=gameplaySessionView(reload.session,usIdentity);
+ assert.equal(v.tick,1455);assert.equal(v.worldTick,1440);assert.equal(v.worldRevision,1);assert.equal(v.minuteOfDay,15);
+ assert.equal(reload.backupRevision,3);
+});
+test('W08.5 clock: only scheduled present NPCs may complete a dialogue time action',async()=>{
+ const storage=usStorage();let r=await startGameplaySession(storage,usIdentity,clockPlace);
+ assert.ok(!gameplaySessionView(r.session,usIdentity).scheduledPeople.some(n=>n.id==='npc:elian'));
+ await assert.rejects(commitGameplaySession(storage,usIdentity,{kind:'resolved-dialogue',npcId:'npc:elian'},0),/no disponible/);
+ r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},0);
+ assert.ok(gameplaySessionView(r.session,usIdentity).scheduledPeople.some(n=>n.id==='npc:elian'));
+ r=await commitGameplaySession(storage,usIdentity,{kind:'resolved-dialogue',npcId:'npc:elian'},1);
+ assert.equal(gameplaySessionView(r.session,usIdentity).tick,495);assert.equal(gameplaySessionView(r.session,usIdentity).worldTick,0);
+ assert.equal(gameplaySessionView(r.session,usIdentity).playable,false);
+});
+test('W08.5 clock: retries and failed CAS cannot double-charge or partially advance time',async()=>{
+ const storage=usStorage();await startGameplaySession(storage,usIdentity,clockPlace);
+ const a={kind:'wait-quarter'};await commitGameplaySession(storage,usIdentity,a,0);
+ const raw=await storage.read();
+ assert.equal((await commitGameplaySession(storage,usIdentity,a,0)).status,'duplicate');
+ assert.equal((await commitGameplaySession(storage,usIdentity,{kind:'wait-hour'},0)).status,'conflict');
+ assert.equal((await commitGameplaySession(storage,usIdentity,a,2)).status,'conflict');
+ assert.equal((await commitGameplaySession({read:storage.read,compareAndSwap:async()=>false},usIdentity,a,1)).status,'conflict');
+ assert.equal((await commitGameplaySession({read:storage.read,compareAndSwap:async()=>{throw Error('disk')}},usIdentity,a,1)).status,'write-failed');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 clock: arbitrary durations, travel, mechanical rewards and unknown locations are rejected',async()=>{
+ const storage=usStorage();await assert.rejects(startGameplaySession(storage,usIdentity,'inn'),/incompatible/);
+ await startGameplaySession(storage,usIdentity,clockPlace);const raw=await storage.read();
+ for(const a of [{kind:'wait-hour',minutes:999},{kind:'travel',destination:'place:valdoria-villa'},{kind:'rest-time',hp:100}]){
+  await assert.rejects(commitGameplaySession(storage,usIdentity,a,0));
+ }
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 clock: explicit recovery restores world and minute journal together',async()=>{
+ const storage=usStorage();await startGameplaySession(storage,usIdentity,clockPlace);
+ for(let i=0;i<3;i++)await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},i);
+ const x=JSON.parse(await storage.read());x.primary='corrupt';storage.replace(JSON.stringify(x));const raw=await storage.read();
+ const r=await inspectGameplaySession(raw,usIdentity);assert.equal(r.status,'recovery');assert.equal(r.backupRevision,2);
+ assert.equal((await commitGameplaySession(storage,usIdentity,{kind:'wait-hour'},3)).status,'recovery');
+ assert.equal((await recoverGameplaySession(storage,usIdentity,3,raw)).status,'conflict');
+ assert.equal((await recoverGameplaySession(storage,usIdentity,2,'stale')).status,'conflict');
+ const next=await recoverGameplaySession(storage,usIdentity,2,raw);assert.equal(next.status,'committed');
+ const v=gameplaySessionView(next.session,usIdentity);assert.equal(v.tick,960);assert.equal(v.worldTick,0);
+ assert.equal((await inspectGameplaySession(await storage.read(),{...usIdentity,heroId:'hero:other'})).status,'unrecoverable');
+});
+test('W08.5 clock: preview saves cannot replace W08.4 or production records',async()=>{
+ const storage=usStorage();await initializeUnifiedStorage(storage,uwStart(),usIdentity);const raw=await storage.read();
+ assert.equal((await startGameplaySession(storage,usIdentity,clockPlace)).status,'occupied');
+ assert.equal((await inspectGameplaySession(raw,usIdentity)).status,'unrecoverable');
+ assert.equal(await storage.read(),raw);
+});
