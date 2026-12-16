@@ -278,3 +278,59 @@ test('W06.1 replay is deterministic and rejects stale writes, reused proof, fabr
  assert.deepEqual(membershipView(restoreFactionMembership(JSON.parse(JSON.stringify(n))),'npc:sira'),membershipView(n,'npc:sira'));
  assert.ok(Object.isFrozen(n.events[0]));assert.equal(castCanon.routes.length,0);
 });
+
+import {officeProfiles,createInstitutionalPower,restoreInstitutionalPower,institutionalPowerView,officeCanPropose,appendPowerEvent} from './institutional-power.mjs';
+const powerStart=()=>createInstitutionalPower('campaign:power');
+const govOffice='faction:gov-val:office',guildOffice='faction:org-puentes:office';
+const powerEvent=(s,kind,payload,patch={})=>({id:'power:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,kind,payload,evidenceId:'power-proof:'+(s.revision+1),...patch});
+const powerStep=(s,kind,payload,patch)=>appendPowerEvent(s,powerEvent(s,kind,payload,patch),s.revision).nextState;
+const officePayload=(officeId,npcId,procedure)=>({officeId,npcId,procedure});
+const powerOffice=(s,officeId,tick=s.events.at(-1)?.tick??0)=>institutionalPowerView(s,tick).offices.find(o=>o.officeId===officeId);
+const nominateGuild=s=>powerStep(s,'nominate',officePayload(guildOffice,'npc:taren','qualified-member-candidacy'));
+const confirmGuild=s=>powerStep(s,'confirm',officePayload(guildOffice,'npc:taren','documented-member-selection'));
+test('W06.2 nineteen distinct offices start vacant and six constitutions preserve different succession methods',()=>{
+ const s=powerStart(),v=institutionalPowerView(s,0);assert.equal(officeProfiles.length,19);assert.equal(new Set(officeProfiles.slice(0,6).map(o=>o.method)).size,6);
+ assert.ok(v.offices.every(o=>o.status==='vacant'&&o.holderId===null));assert.ok(castCanon.factions.every(f=>f.leaderId===null));
+});
+test('W06.2 membership is not office and an heir requires independent later confirmation',()=>{
+ let s=powerStart();assert.equal(officeCanPropose(s,govOffice,'npc:maela','propose-tribute',0),false);
+ assert.throws(()=>powerStep(s,'nominate',officePayload(govOffice,'npc:maela','qualified-member-candidacy')));
+ s=powerStep(s,'nominate',officePayload(govOffice,'npc:maela','verified-heir'));
+ assert.equal(powerOffice(s,govOffice).nomineeId,'npc:maela');assert.equal(powerOffice(s,govOffice).holderId,null);
+ assert.throws(()=>powerStep(s,'confirm',officePayload(govOffice,'npc:maela','houses-election-result')));
+ assert.throws(()=>powerStep(s,'confirm',officePayload(govOffice,'npc:maela','village-council-confirmation'),{tick:1}));
+ s=powerStep(s,'confirm',officePayload(govOffice,'npc:maela','village-council-confirmation'));
+ assert.equal(officeCanPropose(s,govOffice,'npc:maela','propose-tribute',2),true);assert.equal(officeCanPropose(s,govOffice,'npc:maela','declare-war',2),false);
+});
+test('W06.2 limited terms end without automatic successors and subsequent appointment needs new proceedings',()=>{
+ let s=confirmGuild(nominateGuild(powerStart())),o=powerOffice(s,guildOffice);
+ assert.equal(o.termEnd,2+90*1440);assert.equal(powerOffice(s,guildOffice,o.termEnd-1).status,'occupied');
+ assert.equal(powerOffice(s,guildOffice,o.termEnd).status,'vacant');assert.equal(powerOffice(s,guildOffice,o.termEnd).vacancyReason,'term-ended');
+ s=powerStep(s,'nominate',officePayload(guildOffice,'npc:taren','qualified-member-candidacy'),{tick:o.termEnd});assert.equal(powerOffice(s,guildOffice).holderId,null);
+});
+test('W06.2 membership review suspends powers, dismissal permanently vacates the office',()=>{
+ let s=confirmGuild(nominateGuild(powerStart()));
+ const membership=(kind,authority)=>({npcId:'npc:taren',factionId:'faction:org-puentes',kind,authority});
+ s=powerStep(s,'membership',membership('review','institution'));assert.equal(powerOffice(s,guildOffice).status,'suspended');
+ assert.equal(officeCanPropose(s,guildOffice,'npc:taren','coordinate-organizational-work',3),false);
+ let cleared=powerStep(s,'membership',membership('clear','institution'));assert.equal(powerOffice(cleared,guildOffice).status,'occupied');
+ s=powerStep(s,'membership',membership('dismiss','institution'));assert.equal(powerOffice(s,guildOffice).holderId,null);
+ s=powerStep(s,'membership',membership('apply','individual'));s=powerStep(s,'membership',membership('admit','institution'));assert.equal(powerOffice(s,guildOffice).holderId,null);
+});
+test('W06.2 office review requires documented resolution and removal does not erase membership',()=>{
+ let s=confirmGuild(nominateGuild(powerStart())),p=officePayload(guildOffice,'npc:taren','verified-review-resolution');
+ assert.throws(()=>powerStep(s,'remove-office',p));
+ s=powerStep(s,'review-office',officePayload(guildOffice,'npc:taren','documented-office-review'));assert.equal(powerOffice(s,guildOffice).status,'suspended');
+ assert.equal(powerOffice(powerStep(s,'clear-office',p),guildOffice).status,'occupied');
+ s=powerStep(s,'remove-office',p);assert.equal(powerOffice(s,guildOffice).vacancyReason,'removed');
+ assert.equal(membershipView(institutionalPowerView(s,4).membership,'npc:taren')[0].status,'member');
+});
+test('W06.2 replay rejects wrong identities, stale revisions and shared evidence across institutional events',()=>{
+ const s=powerStart(),e=powerEvent(s,'nominate',officePayload(guildOffice,'npc:taren','qualified-member-candidacy')),n=appendPowerEvent(s,e,0).nextState;
+ assert.equal(appendPowerEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendPowerEvent(n,{...e,payload:{...e.payload,npcId:'npc:sira'}},0));
+ assert.throws(()=>appendPowerEvent(n,powerEvent(n,'confirm',officePayload(guildOffice,'npc:taren','documented-member-selection')),0));
+ assert.throws(()=>powerStep(n,'confirm',officePayload(guildOffice,'npc:taren','documented-member-selection'),{evidenceId:e.evidenceId}));
+ assert.throws(()=>powerStep(s,'nominate',officePayload(guildOffice,'npc:sira','qualified-member-candidacy')));
+ assert.deepEqual(institutionalPowerView(restoreInstitutionalPower(JSON.parse(JSON.stringify(n))),1),institutionalPowerView(n,1));
+ assert.ok(Object.isFrozen(n.events[0].payload));assert.equal(castCanon.routes.length,0);
+});
