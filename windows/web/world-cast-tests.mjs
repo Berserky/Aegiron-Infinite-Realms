@@ -781,3 +781,63 @@ test('W08.4 unrelated backup, corrupt container and stale recovery bytes remain 
  x.primary='bad';storage.replace(JSON.stringify(x));assert.equal((await inspectUnifiedStorage(await storage.read(),usIdentity)).status,'unrecoverable');
  assert.equal((await inspectUnifiedStorage('bad',usIdentity)).status,'unrecoverable');assert.equal((await recoverUnifiedStorage(storage,usIdentity,0,'stale')).status,'conflict');
 });
+
+// W08.5 gameplay boundary — no migration of the production RPG2 pilot.
+import {startGameplayWorld,readGameplayWorld,gameplayScene,npcDialogueContext,executeGameplayWorldAction} from './gameplay-world.mjs';
+test('W08.5 explicit start, read-only scene and persistent committed world clock',async()=>{
+ const storage=usStorage();assert.equal((await readGameplayWorld(storage,usIdentity)).status,'absent');
+ assert.equal((await startGameplayWorld(storage,usIdentity)).status,'committed');
+ const raw=await storage.read(),v=await readGameplayWorld(storage,usIdentity);
+ const scene=gameplayScene(v.world,'place:valdoria-villa');
+ assert.equal(scene.tick,0);assert.equal(scene.playable,false);assert.equal(await storage.read(),raw);
+ assert.equal((await startGameplayWorld(storage,usIdentity)).status,'occupied');
+ const action={kind:'wait-day',expectedRevision:0};
+ const next=await executeGameplayWorldAction(storage,usIdentity,action);
+ assert.equal(next.status,'committed');assert.equal(unifiedWorldView(next.world).tick,1440);
+ assert.equal((await readGameplayWorld(storage,usIdentity)).backupRevision,0);
+ const committed=await storage.read();
+ assert.equal((await executeGameplayWorldAction(storage,usIdentity,action)).status,'duplicate');
+ assert.equal(await storage.read(),committed);
+});
+test('W08.5 canonical scene filters by real location and routine, never exposes private profiles',()=>{
+ const world=uwStart(),v=unifiedWorldView(world);
+ for(const p of castCanon.locations){
+  const scene=gameplayScene(world,p.id);
+  assert.deepEqual(scene.people.map(x=>x.id),v.living.people.filter(x=>x.placeId===p.id&&plannedRoutine(x.npcId,0).availability==='open').map(x=>x.npcId));
+  for(const n of scene.people){assert.deepEqual(Object.keys(n).sort(),['id','name','occupation']);}
+ }
+ assert.throws(()=>gameplayScene(world,'village'),/canónico/);
+ assert.throws(()=>npcDialogueContext(world,'place:valdoria-villa','npc:maela'),/no disponible/);
+});
+test('W08.5 only explicit verified day action reaches the world engine',async()=>{
+ const storage=usStorage();await startGameplayWorld(storage,usIdentity);const raw=await storage.read();
+ for(const a of [{kind:'talk',expectedRevision:0},{kind:'wait-day',expectedRevision:0,days:[emptyWorldDay(1440)]},{kind:'wait-day',expectedRevision:-1},{kind:'wait-day',expectedRevision:0.5}]){
+  await assert.rejects(executeGameplayWorldAction(storage,usIdentity,a),/no autorizada/);
+ }
+ assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:2})).status,'conflict');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 foreign or corrupted saves are never silently reset',async()=>{
+ const storage=usStorage();await startGameplayWorld(storage,usIdentity);
+ await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:0});
+ const x=JSON.parse(await storage.read());x.primary='corrupt';storage.replace(JSON.stringify(x));const raw=await storage.read();
+ assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:1})).status,'recovery');
+ assert.equal((await executeGameplayWorldAction(storage,{...usIdentity,heroId:'hero:other'},{kind:'wait-day',expectedRevision:1})).status,'unrecoverable');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 optimistic write failures do not advance the persistent clock',async()=>{
+ const storage=usStorage();await startGameplayWorld(storage,usIdentity);const raw=await storage.read();
+ for(const [compareAndSwap,status] of [[async()=>false,'conflict'],[async()=>{throw Error('disk')},'write-failed']]){
+  assert.equal((await executeGameplayWorldAction({read:storage.read,compareAndSwap},usIdentity,{kind:'wait-day',expectedRevision:0})).status,status);
+ }
+ assert.equal(await storage.read(),raw);assert.equal((await readGameplayWorld(storage,usIdentity)).world.revision,0);
+});
+test('W08.5 world-day limit does not replace or extend existing journal',async()=>{
+ const storage=usStorage(),s=uwStart();let state=s;
+ for(let i=0;i<14;i++)state=advanceUnifiedWorld(state,[emptyWorldDay((i+1)*1440)],i);
+ await initializeUnifiedStorage(storage,state,usIdentity);
+ const raw=await storage.read();
+ assert.equal(gameplayScene(state,'place:valdoria-villa').canAdvanceDay,false);
+ assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:14})).status,'limit');
+ assert.equal(await storage.read(),raw);
+});
