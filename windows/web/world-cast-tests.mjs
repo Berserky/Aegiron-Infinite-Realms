@@ -334,3 +334,48 @@ test('W06.2 replay rejects wrong identities, stale revisions and shared evidence
  assert.deepEqual(institutionalPowerView(restoreInstitutionalPower(JSON.parse(JSON.stringify(n))),1),institutionalPowerView(n,1));
  assert.ok(Object.isFrozen(n.events[0].payload));assert.equal(castCanon.routes.length,0);
 });
+
+import {diplomaticProfiles,createDiplomacy,restoreDiplomacy,diplomacyView,appendDiplomaticEvent} from './diplomacy.mjs';
+const dipStart=()=>createDiplomacy('campaign:diplomacy');
+const dipEvent=(s,kind,payload,patch={})=>({id:'dip:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,kind,payload,evidenceId:'dip-proof:'+(s.revision+1),...patch});
+const dipStep=(s,kind,payload,patch)=>appendDiplomaticEvent(s,dipEvent(s,kind,payload,patch),s.revision).nextState;
+const dipPower=(s,kind,payload)=>dipStep(s,'power',{kind,payload});
+const dipA={treatyId:'treaty:roads',relationId:'relation:c1',factionId:'faction:gov-val',npcId:'npc:maela',type:'corridor-cooperation'};
+const dipB={...dipA,factionId:'faction:gov-khar',npcId:'npc:taren'};
+function dipLeaders(){
+ let s=dipStart();
+ s=dipPower(s,'nominate',officePayload('faction:gov-val:office','npc:maela','verified-heir'));
+ s=dipPower(s,'confirm',officePayload('faction:gov-val:office','npc:maela','village-council-confirmation'));
+ s=dipPower(s,'membership',{npcId:'npc:taren',factionId:'faction:gov-khar',kind:'apply',authority:'individual'});
+ s=dipPower(s,'membership',{npcId:'npc:taren',factionId:'faction:gov-khar',kind:'admit',authority:'institution'});
+ s=dipPower(s,'nominate',officePayload('faction:gov-khar:office','npc:taren','eligible-house-candidate'));
+ return dipPower(s,'confirm',officePayload('faction:gov-khar:office','npc:taren','houses-election-result'));
+}
+test('W06.3 eight canonical relations retain geography and differentiated starting trust',()=>{
+ const v=diplomacyView(dipStart(),0);assert.equal(diplomaticProfiles.length,8);assert.equal(v.relations.length,8);assert.equal(new Set(v.relations.map(r=>r.initialTrust)).size,4);assert.equal(v.treaties.length,0);assert.equal(castCanon.routes.length,0);
+});
+test('W06.3 a proposal requires lawful current authority and the correct geographic parties',()=>{
+ assert.throws(()=>dipStep(dipStart(),'propose',dipA));const s=dipLeaders();assert.throws(()=>dipStep(s,'propose',{...dipA,npcId:'npc:sira'}));assert.throws(()=>dipStep(s,'propose',{...dipA,relationId:'relation:c7'}));
+ const n=dipStep(s,'propose',dipA);assert.equal(diplomacyView(n,7).treaties[0].status,'proposed');assert.equal(diplomacyView(n,7).relations[0].trust,15);
+});
+test('W06.3 acceptance is not ratification; both parties must separately ratify',()=>{
+ let s=dipStep(dipLeaders(),'propose',dipA);assert.throws(()=>dipStep(s,'accept',dipA));assert.throws(()=>dipStep(s,'ratify',dipB));
+ s=dipStep(s,'accept',dipB);s=dipStep(s,'ratify',dipA);assert.equal(diplomacyView(s,9).treaties[0].status,'accepted');assert.throws(()=>dipStep(s,'ratify',dipA));
+ s=dipStep(s,'ratify',dipB);const v=diplomacyView(s,10);assert.equal(v.treaties[0].status,'active');assert.equal(v.relations[0].trust,23);assert.equal(v.treaties[0].deadline,10+30*1440);
+});
+test('W06.3 rejection, suspension and expiry cannot silently create an alliance',()=>{
+ let s=dipStep(dipLeaders(),'propose',dipA);
+ const rejected=dipStep(s,'reject',dipB);assert.equal(diplomacyView(rejected,8).treaties[0].status,'rejected');
+ let suspended=dipPower(s,'review-office',officePayload('faction:gov-khar:office','npc:taren','documented-office-review'));assert.throws(()=>dipStep(suspended,'accept',dipB));
+ assert.equal(diplomacyView(s,7+7*1440).treaties[0].status,'expired');assert.throws(()=>dipStep(s,'accept',dipB,{tick:7+7*1440}));
+});
+test('W06.3 verified incidents affect only their relation, bounded trust does not declare war',()=>{
+ let s=dipStart();for(let i=0;i<8;i++)s=dipStep(s,'incident',{relationId:'relation:c1',type:'verified-breach'});
+ const v=diplomacyView(s,8);assert.equal(v.relations[0].trust,-100);assert.equal(v.relations[0].attitude,'hostile');assert.equal(v.relations[1].trust,30);assert.equal(v.treaties.length,0);assert.equal(castCanon.routes.length,0);
+});
+test('W06.3 active treaties can be withdrawn, and chronological replay prevents duplicate evidence',()=>{
+ let s=dipStep(dipLeaders(),'propose',dipA);s=dipStep(s,'accept',dipB);s=dipStep(s,'ratify',dipA);s=dipStep(s,'ratify',dipB);
+ const e=dipEvent(s,'withdraw',dipB),n=appendDiplomaticEvent(s,e,s.revision).nextState;assert.equal(diplomacyView(n,11).treaties[0].status,'withdrawn');assert.equal(appendDiplomaticEvent(n,e,s.revision).outcome,'duplicate');
+ assert.throws(()=>appendDiplomaticEvent(n,{...e,payload:dipA},s.revision));assert.throws(()=>dipStep(n,'incident',{relationId:'relation:c1',type:'verified-dispute'},{evidenceId:e.evidenceId}));
+ assert.deepEqual(diplomacyView(restoreDiplomacy(JSON.parse(JSON.stringify(n))),11),diplomacyView(n,11));assert.ok(Object.isFrozen(n.events[0].payload));
+});
