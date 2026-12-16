@@ -1,0 +1,24 @@
+const {chromium}=require('playwright');const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+(async()=>{const root=__dirname;
+ const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname.slice(1);if(!/^[a-z0-9-]+\.(html|css|mjs)$/.test(name)||!fs.existsSync(path.join(root,name))){res.writeHead(404);res.end();return}res.setHeader('Content-Type',name.endsWith('.mjs')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(path.join(root,name)))});
+ let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
+ browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true});const errors=[],external=[];
+ page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(base+'/'))external.push(r.url())});
+ await page.addInitScript(()=>{localStorage.setItem('qa-pilot','untouched');window.AndroidGame=new Proxy({}, {get(){throw Error('Unexpected native bridge')}})});
+ await page.goto(base+'/canonical-play.html');
+ await page.locator('#campaign-id').fill('smoke');await page.locator('#hero-id').fill('hero-one');await page.locator('#open').click();await page.locator('#start').waitFor({state:'visible'});
+ await page.locator('#start').click();await page.locator('#game').waitFor({state:'visible'});
+ assert.equal(await page.locator('#wallet').innerText(),'100 cobres');
+ await page.getByRole('button',{name:'Comprar Grano',exact:true}).click();await page.waitForFunction(()=>document.getElementById('revision').textContent==='1');
+ assert.equal(await page.locator('#wallet').innerText(),'96 cobres');assert.match(await page.locator('#inventory').innerText(),/Grano: 1/);
+ const archive=page.locator('[data-faction="faction:org-archivo"]');await archive.getByRole('button',{name:'Solicitar ingreso'}).click();await page.waitForFunction(()=>document.getElementById('revision').textContent==='2');
+ assert.match(await archive.innerText(),/Solicitud pendiente/);
+ await page.reload();await page.locator('#game').waitFor({state:'visible'});assert.equal(await page.locator('#revision').innerText(),'2');assert.equal(await page.locator('#wallet').innerText(),'96 cobres');
+ await page.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();await page.waitForFunction(()=>document.getElementById('revision').textContent==='3');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(process.env.QA_SCREEN_DIR){fs.mkdirSync(process.env.QA_SCREEN_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'07-canonical-play.png'),fullPage:true})}
+ await page.setViewportSize({width:1280,height:900});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await page.locator('#hero-id').fill('other');await page.locator('#open').click();await page.getByText('Registro incompatible o dañado. No se ha sobrescrito.').waitFor();assert.equal(await page.locator('#game').isVisible(),false);assert.equal(await page.locator('#start').isVisible(),false);
+ await page.locator('#hero-id').fill('hero-one');await page.locator('#open').click();await page.locator('#game').waitFor({state:'visible'});assert.equal(await page.locator('#revision').innerText(),'3');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
+ }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
