@@ -186,3 +186,49 @@ test('W05.3 a changed relationship can lead to a withdrawal proposal but never a
  const ctx=dynContext({tick:752,socialState:social,observations:[{opportunityId:'repair-for-supplies',observerId:'npc:elian',tick:752}]});
  assert.equal(proposeSocialDynamics(s,ctx)[0].kind,'withdraw');assert.equal(dynamicsView(s,752)[0].status,'accepted');
 });
+
+import {createLivingSimulation,emptyLivingFrame,advanceLivingSimulation,restoreLivingSimulation,livingSimulationView} from './living-simulation.mjs';
+const simStart=(tick=0)=>createLivingSimulation('campaign:sim','hero:berserky',tick);
+const simAdvance=(s,frames)=>advanceLivingSimulation(s,frames,s.revision);
+const simHours=(start,n)=>Array.from({length:n},(_,i)=>emptyLivingFrame(start+(i+1)*60));
+test('W05.4 one bounded shared clock advances all NPCs without the player and respects daily routines',()=>{
+ const s=simStart(),n=simAdvance(s,simHours(0,12)),v=livingSimulationView(n);
+ assert.equal(v.tick,720);assert.equal(v.people.length,4);assert.equal(v.people.find(p=>p.npcId==='npc:elian').placeId,'place:ultima-lumbre');assert.equal(livingSimulationView(s).tick,0);
+ assert.ok(v.people.every(p=>p.energy>=0&&p.energy<=100));
+ assert.ok(v.people.find(p=>p.npcId==='npc:sira').agendas[0].progress>0);
+});
+test('W05.4 individual preparatory work progresses once per day and does not grant external results',()=>{
+ let s=simStart(660);const frame={...emptyLivingFrame(720),signals:[{npcId:'npc:maela',tag:'disputed-record'}]};
+ s=simAdvance(s,[frame]);let v=livingSimulationView(s);
+ assert.equal(v.lastActions.find(a=>a.npcId==='npc:maela').kind,'requires-resolution');assert.equal(v.people.find(p=>p.npcId==='npc:maela').agendas[0].progress,0);
+ s=simAdvance(s,[emptyLivingFrame(780)]);v=livingSimulationView(s);assert.equal(v.people.find(p=>p.npcId==='npc:maela').agendas[1].progress,1);
+ s=simAdvance(s,[emptyLivingFrame(840)]);assert.equal(livingSimulationView(s).people.find(p=>p.npcId==='npc:maela').agendas[1].progress,1);
+});
+test('W05.4 local offers and responses occur in separate ticks and never grant supplies',()=>{
+ let s=simStart(540);s=simAdvance(s,[{...emptyLivingFrame(600),notices:[{opportunityId:'repair-for-supplies',observerId:'npc:sira'}]}]);
+ let v=livingSimulationView(s);assert.equal(v.agreements[0].status,'offered');assert.equal(v.people.find(p=>p.npcId==='npc:sira').agendas[0].progress,0);
+ s=simAdvance(s,[emptyLivingFrame(660)]);v=livingSimulationView(s);assert.equal(v.agreements[0].status,'accepted');assert.equal(v.agreements[0].acceptedAt,660);
+ assert.equal(v.people.find(p=>p.npcId==='npc:elian').agendas[0].progress,0);
+});
+test('W05.4 distant correspondence requires explicit delivery; negative relationships can cause refusal',()=>{
+ let s=simStart(660);s=simAdvance(s,[{...emptyLivingFrame(720),notices:[{opportunityId:'document-wages',observerId:'npc:taren'}]}]);
+ assert.equal(livingSimulationView(s).agreements[0].status,'offered');
+ s=simAdvance(s,[emptyLivingFrame(780)]);assert.equal(livingSimulationView(s).agreements[0].status,'offered');
+ s=simAdvance(s,[{...emptyLivingFrame(840),notices:[{opportunityId:'document-wages',observerId:'npc:maela'}]}]);
+ // Taren's open period ends at minute 840, so receipt cannot override his work.
+ assert.equal(livingSimulationView(s).agreements[0].status,'offered');
+ let local=simStart(540);local=simAdvance(local,[{...emptyLivingFrame(600),notices:[{opportunityId:'repair-for-supplies',observerId:'npc:sira'}]}]);
+ local=simAdvance(local,[{...emptyLivingFrame(660),social:[{observerId:'npc:elian',subjectId:'npc:sira',kind:'betrayal',evidenceId:'proof:betrayal'}]}]);assert.equal(livingSimulationView(local).agreements[0].status,'declined');
+});
+test('W05.4 frame replay and chunking are deterministic and campaign isolated',()=>{
+ const s=simStart(),frames=simHours(0,24),all=simAdvance(s,frames),split=simAdvance(simAdvance(s,frames.slice(0,12)),frames.slice(12));
+ assert.deepEqual(livingSimulationView(all),livingSimulationView(split));
+ assert.deepEqual(livingSimulationView(restoreLivingSimulation(JSON.parse(JSON.stringify(all)))),livingSimulationView(all));assert.ok(Object.isFrozen(all.frames[0]));
+ assert.equal(livingSimulationView(simStart()).people.find(p=>p.npcId==='npc:sira').agendas[0].progress,0);
+});
+test('W05.4 rejects time skips, stale revisions, forged observations and partial batch commits',()=>{
+ const s=simStart();assert.throws(()=>simAdvance(s,[emptyLivingFrame(120)]));assert.throws(()=>advanceLivingSimulation(s,[emptyLivingFrame(60)],1));
+ assert.throws(()=>simAdvance(s,simHours(0,25)));assert.throws(()=>simAdvance(s,[emptyLivingFrame(60),{...emptyLivingFrame(120),signals:[{npcId:'npc:maela',tag:'wages-due'}]}]));
+ assert.throws(()=>simAdvance(s,[{...emptyLivingFrame(60),notices:[{opportunityId:'repair-for-supplies',observerId:'npc:elian'}]}]));
+ assert.equal(s.revision,0);assert.throws(()=>restoreLivingSimulation({...s,revision:1}));assert.equal(castCanon.routes.length,0);
+});
