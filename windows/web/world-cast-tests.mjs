@@ -108,3 +108,31 @@ test('W05.1 continuity can inform a visitor response without overriding the NPC 
  assert.equal(proposeNpcDecision({...ctx,completedToday:[],observations:observed(id,750,'disputed-record')}).action.id,'audit-record');
  assert.equal(castCanon.routes.length,0);
 });
+
+import {agendaProfiles,createAgendas,restoreAgendas,agendaView,appendAgendaOutcome,agendaInitiatives} from './npc-agenda.mjs';
+const agendaEvent=(s,patch={})=>({id:'agenda:'+ (s.revision+1),seq:s.revision+1,tick:750,npcId:'npc:maela',goalIndex:0,kind:'succeeded',actionId:'audit-record',evidenceId:'agenda-proof:'+(s.revision+1),...patch});
+const agendaStep=(s,patch={})=>appendAgendaOutcome(s,agendaEvent(s,patch),s.revision).nextState;
+test('W05.2 agendas cover all seven individual ambitions and have no shared progress',()=>{
+ const s=createAgendas('campaign:one');assert.equal(agendaProfiles.length,7);assert.equal(agendaView(s,'npc:maela',0).length,2);
+ const n=agendaStep(s);assert.equal(agendaView(n,'npc:maela',750)[0].progress,1);assert.equal(agendaView(n,'npc:maela',750)[1].progress,0);assert.equal(agendaView(n,'npc:taren',750)[0].progress,0);assert.equal(agendaView(s,'npc:maela',0)[0].progress,0);
+});
+test('W05.2 time alone never completes an ambition and deadlines are explicit',()=>{
+ const s=createAgendas('campaign:one');assert.equal(agendaView(s,'npc:maela',7199)[0].status,'active');const r=agendaView(s,'npc:maela',7200)[0];assert.equal(r.status,'overdue');assert.equal(r.progress,0);assert.equal(r.nextMilestone,null);assert.equal(r.canReplan,true);assert.throws(()=>agendaStep(s,{tick:7200}));
+});
+test('W05.2 milestones require confirmed distinct daily outcomes; completion is preparatory only',()=>{
+ let s=createAgendas('campaign:one');s=agendaStep(s);assert.throws(()=>agendaStep(s,{tick:751}));s=agendaStep(s,{tick:2190});const r=agendaView(s,'npc:maela',2190)[0];assert.equal(r.status,'milestones-complete');assert.equal(r.progress,2);assert.equal(r.nextMilestone,null);assert.throws(()=>agendaStep(s,{tick:3630}));assert.equal(castCanon.routes.length,0);
+});
+test('W05.2 obstacles persist and allow a new planning cycle without erasing history',()=>{
+ let s=createAgendas('campaign:one');assert.throws(()=>agendaStep(s,{kind:'replan',actionId:null}));
+ s=agendaStep(s,{kind:'blocked'});s=agendaStep(s,{tick:2190,kind:'blocked'});assert.equal(agendaView(s,'npc:maela',2190)[0].canReplan,true);
+ s=agendaStep(s,{tick:2200,kind:'replan',actionId:null});const r=agendaView(s,'npc:maela',2200)[0];assert.equal(r.cycle,2);assert.equal(r.progress,0);assert.equal(r.attempts,2);assert.equal(r.deadline,9400);assert.equal(s.events.length,3);assert.equal(r.attemptedToday,true);assert.throws(()=>agendaStep(s,{tick:2201}));
+});
+test('W05.2 replay rejects stale writes, duplicate evidence, altered events and foreign initiatives',()=>{
+ const s=createAgendas('campaign:one'),e=agendaEvent(s),n=appendAgendaOutcome(s,e,0).nextState;
+ assert.equal(appendAgendaOutcome(n,e,0).outcome,'duplicate');assert.throws(()=>appendAgendaOutcome(n,{...e,kind:'blocked'},0));assert.throws(()=>appendAgendaOutcome(n,agendaEvent(n,{tick:2190}),0));
+ for(const patch of [{tick:749},{npcId:'npc:unknown'},{goalIndex:1},{actionId:'request-wages'},{evidenceId:e.evidenceId,tick:2190},{kind:'proposed'}])assert.throws(()=>agendaStep(n,patch));
+ const copy=restoreAgendas(JSON.parse(JSON.stringify(n)));assert.deepEqual(agendaView(copy,'npc:maela',750),agendaView(n,'npc:maela',750));assert.ok(Object.isFrozen(copy.events[0]));
+});
+test('W05.2 autonomy candidates prioritize upcoming deadlines and exclude attempted or expired milestones',()=>{
+ let s=createAgendas('campaign:one');assert.deepEqual(agendaInitiatives(s,'npc:maela',0).map(x=>x.actionId),['audit-record','prepare-tribunal-case']);s=agendaStep(s);assert.deepEqual(agendaInitiatives(s,'npc:maela',750).map(x=>x.actionId),['prepare-tribunal-case']);assert.equal(agendaInitiatives(s,'npc:maela',2190)[0].actionId,'audit-record');assert.deepEqual(agendaInitiatives(s,'npc:maela',7200).map(x=>x.actionId),['prepare-tribunal-case']);
+});
