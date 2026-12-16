@@ -1174,3 +1174,87 @@ test('W08.5 controller: institutional daily quota is reflected in the available 
  const v=await controllerView(storage);assert.ok(!v.options.some(o=>o.kind.startsWith('faction-')));
  assert.ok(v.options.some(o=>o.kind==='wait-hour'));
 });
+
+import {canonicalScenario,canonicalScenarioStorageKey,startCanonicalScenario,canonicalScenarioView,executeCanonicalScenario} from './canonical-scenario.mjs';
+async function candidateStorage(){
+ const storage=usStorage();
+ assert.equal((await startCanonicalScenario(storage,usIdentity,canonicalScenario.id)).status,'committed');
+ return storage;
+}
+async function candidateView(storage,identity=usIdentity){
+ const r=await canonicalScenarioView(storage,identity);assert.equal(r.status,'ready');return r.view;
+}
+test('W08.5 scenario: only an explicit canonical local start is allowed, without changing the atlas',async()=>{
+ const storage=usStorage();
+ assert.equal((await canonicalScenarioView(storage,usIdentity)).status,'absent');
+ assert.equal((await startCanonicalScenario(storage,usIdentity,'scenario:unknown')).status,'rejected');
+ assert.equal(await storage.read(),null);
+ assert.equal((await startCanonicalScenario(storage,usIdentity,canonicalScenario.id)).status,'committed');
+ const raw=await storage.read(),v=await candidateView(storage);
+ assert.equal(v.mode,'canonical-candidate');assert.equal(v.scene.location.id,localMarketPlace);
+ assert.equal(v.scene.location.availability,'planned');assert.equal(v.scene.playable,false);
+ assert.deepEqual(v.scenario.routes,[]);assert.equal(v.scenario.status,'candidate');
+ assert.ok(v.options.some(o=>o.kind==='market-buy'));
+ assert.equal((await startCanonicalScenario(storage,usIdentity,canonicalScenario.id)).status,'occupied');
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 scenario: isolated campaign storage keys do not depend on hero and reject malformed identities',()=>{
+ const key=canonicalScenarioStorageKey(usIdentity);
+ assert.ok(key.startsWith('scenario-vado-v1:'));
+ assert.equal(canonicalScenarioStorageKey({...usIdentity,heroId:'hero:other'}),key);
+ assert.notEqual(canonicalScenarioStorageKey({...usIdentity,campaignId:'campaign:other'}),key);
+ assert.throws(()=>canonicalScenarioStorageKey({...usIdentity,heroId:'invalid'}));
+ assert.throws(()=>canonicalScenarioStorageKey({...usIdentity,extra:true}));
+});
+test('W08.5 scenario: a completed purchase and membership request survive a day boundary and reload',async()=>{
+ const storage=await candidateStorage();let v=await candidateView(storage);
+ const q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId==='grain');
+ assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,buyGrain(2,q.unitCopper)))).status,'committed');
+ v=await candidateView(storage);
+ assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,applyFaction(archiveFaction)))).status,'committed');
+ for(let i=0;i<3;i++){
+  v=await candidateView(storage);
+  assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'rest-time'}))).status,'committed');
+ }
+ v=await candidateView(storage);
+ assert.equal(v.scene.worldRevision,1);assert.equal(v.market.wallet.copper,92);assert.equal(v.market.wallet.stock.grain,2);
+ assert.equal(v.institutions.find(f=>f.id===archiveFaction).membershipStatus,'applicant');
+ assert.deepEqual(await candidateView(storage),v);
+});
+test('W08.5 scenario: NPC availability changes but unavailable dialogue and travel are never advertised or accepted',async()=>{
+ const storage=await candidateStorage();let v=await candidateView(storage);
+ assert.ok(!v.scene.scheduledPeople.some(p=>p.id==='npc:maela'));
+ assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'rest-time'}))).status,'committed');
+ for(let i=0;i<4;i++){v=await candidateView(storage);await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'wait-hour'}));}
+ v=await candidateView(storage);assert.equal(v.scene.tick,720);assert.ok(v.scene.scheduledPeople.some(p=>p.id==='npc:maela'));
+ assert.ok(!v.options.some(o=>o.kind==='talk'||o.kind==='travel'));
+ const raw=await storage.read();
+ for(const a of [{kind:'talk',npcId:'npc:maela'},{kind:'travel',placeId:clockPlace},{kind:'resolved-social',npcId:'npc:maela',outcome:'help'},{kind:'faction-admit',factionId:archiveFaction}]){
+  assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,a))).status,'rejected');
+ }
+ assert.equal(await storage.read(),raw);
+});
+test('W08.5 scenario: foreign location or hero and corrupt journals do not enable actions',async()=>{
+ const foreign=usStorage();await startGameplaySession(foreign,usIdentity,clockPlace);
+ assert.equal((await canonicalScenarioView(foreign,usIdentity)).status,'incompatible');
+ const storage=await candidateStorage(),v=await candidateView(storage),raw=await storage.read();
+ assert.equal((await canonicalScenarioView(storage,{...usIdentity,heroId:'hero:other'})).status,'unrecoverable');
+ assert.equal((await executeCanonicalScenario(storage,{...usIdentity,heroId:'hero:other'},controllerCommand(v,{kind:'wait-hour'}))).status,'unrecoverable');
+ assert.equal(await storage.read(),raw);
+ storage.replace('bad');
+ assert.equal((await canonicalScenarioView(storage,usIdentity)).status,'unrecoverable');
+ assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'wait-hour'}))).status,'unrecoverable');
+ assert.equal(await storage.read(),'bad');
+});
+test('W08.5 scenario: divergent choices remain independent and stale commands cannot replay',async()=>{
+ const a=await candidateStorage(),b=await candidateStorage(),av=await candidateView(a),bv=await candidateView(b);
+ const q=av.options.find(o=>o.kind==='market-buy'&&o.commodityId==='grain');
+ const purchase=controllerCommand(av,buyGrain(1,q.unitCopper));
+ assert.equal((await executeCanonicalScenario(a,usIdentity,purchase)).status,'committed');
+ assert.equal((await executeCanonicalScenario(b,usIdentity,controllerCommand(bv,applyFaction(archiveFaction)))).status,'committed');
+ assert.equal((await executeCanonicalScenario(a,usIdentity,purchase)).status,'conflict');
+ const x=await candidateView(a),y=await candidateView(b);
+ assert.equal(x.market.wallet.copper,96);assert.equal(y.market.wallet.copper,100);
+ assert.equal(x.institutions.find(f=>f.id===archiveFaction).membershipStatus,'none');
+ assert.equal(y.institutions.find(f=>f.id===archiveFaction).membershipStatus,'applicant');
+});
