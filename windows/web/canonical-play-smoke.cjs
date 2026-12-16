@@ -49,6 +49,11 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.match(await second.locator('#social-commitments').innerText(),/Retractación revisada/);
  assert.match(await second.locator('#dialogue-history').innerText(),/no por recuperada mi confianza/);
  await second.reload();await second.locator('#game').waitFor({state:'visible'});assert.equal(await second.locator('#revision').innerText(),'15');assert.match(await second.locator('#social-commitments').innerText(),/Retractación revisada/);
+ const beforeSale=Number((await second.locator('#wallet').innerText()).split(' ')[0]);
+ await second.getByRole('button',{name:'Vender Grano',exact:true}).click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='16');
+ assert.ok(Number((await second.locator('#wallet').innerText()).split(' ')[0])>beforeSale);assert.equal(await second.getByRole('button',{name:'Vender Grano',exact:true}).count(),0);
+ assert.match(await second.locator('#inventory').innerText(),/Sin mercancías/);
+ await second.reload();await second.locator('#game').waitFor({state:'visible'});assert.equal(await second.locator('#revision').innerText(),'16');assert.match(await second.locator('#inventory').innerText(),/Sin mercancías/);
  await second.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

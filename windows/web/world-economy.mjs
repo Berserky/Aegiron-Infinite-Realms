@@ -24,6 +24,7 @@ export const commodities=freeze([
 const goods=new Map(commodities.map(g=>[g.id,g]));
 // Explicit provisional starting endowment; allocated once on the first settled purchase.
 export const playerStartingCopper=100;
+export const economicStockLimit=STOCK;
 const regionalCaps=freeze({
  'region:val':{grain:30,wood:12},'region:khar':{metal:16},
  'region:leth':{wood:18},'region:sar':{salt:20,fish:15},
@@ -43,6 +44,7 @@ const fields={
  transfer:['fromId','toId','commodityId','quantity'],
  trade:['sellerId','buyerId','commodityId','quantity','unitCopper'],
  'player-trade':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
+ 'player-sale':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
  arrive:['shipmentId'],
  delay:['shipmentId','minutes'],
@@ -92,6 +94,12 @@ function replay(s){
    const total=q*p.unitCopper;
    if(seller.stock[g]<q||player.copper<total||seller.copper+total>COINS||player.stock[g]+q>STOCK)fail('operación sin respaldo');
    change(seller,g,-q);change(player,g,q);cash(player,-total);cash(seller,total);
+  }else if(e.kind==='player-sale'){
+   const buyer=account(rows,p.buyerId);
+   if(!player||player.id!==p.sellerId||player.placeId!==p.placeId||buyer.kind!=='market'||buyer.placeId!==p.placeId||!int(q,1,20)||!int(p.unitCopper,1,10000))fail('venta del héroe inválida');
+   const total=q*p.unitCopper;
+   if(player.stock[g]<q||buyer.copper<total||player.copper+total>COINS||buyer.stock[g]+q>STOCK)fail('venta sin respaldo');
+   change(player,g,-q);change(buyer,g,q);cash(buyer,-total);cash(player,total);
   }else if(e.kind==='produce'){
    const a=account(rows,p.accountId),cap=regionalCaps[a.regionId]?.[g],k=a.regionId+'|'+g+'|'+Math.floor(e.tick/DAY);
    if(a.kind!=='market'||!cap||(produced.get(k)??0)+q>cap)fail('producción regional no autorizada o excedida');

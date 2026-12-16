@@ -2,7 +2,7 @@
 // Not connected to live play. Verified consumption and production must come from the world arbiter.
 // No speculative demand events: only actual consumption, shortages and completed purchases.
 import {castCanon} from './world-cast.mjs';
-import {commodities,economicAccounts,createEconomy,economyView,appendEconomicEvent} from './world-economy.mjs';
+import {commodities,economicAccounts,economicStockLimit,createEconomy,economyView,appendEconomicEvent} from './world-economy.mjs';
 const fail=m=>{throw Error('Dynamic markets: '+m)};
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -22,7 +22,7 @@ const keys=['id','seq','tick','kind','payload','evidenceId'];
 function quote(economy,marketId,commodityId,tick,view){
  const market=marketById.get(marketId),good=goods.get(commodityId);
  if(!market||!good)fail('mercado o mercancía desconocidos');
- const v=view??economyView(economy,tick),stock=v.accounts.find(a=>a.id===marketId).stock[commodityId];
+ const v=view??economyView(economy,tick),account=v.accounts.find(a=>a.id===marketId),stock=account.stock[commodityId];
  const recent=economy.events.filter(e=>e.tick>tick-7*DAY&&e.tick<=tick&&e.payload.commodityId===commodityId);
  let demand=0;
  for(const e of recent){
@@ -34,7 +34,10 @@ function quote(economy,marketId,commodityId,tick,view){
  const inventoryFactor=clamp(200-Math.floor(stock*100/target),50,300);
  // Stock zero remains a quote, not an offer: no purchase can settle without goods.
  const unitCopper=Math.max(1,Math.ceil(good.baseCopper*clamp(inventoryFactor+pressure,50,400)/100));
- return {marketId,commodityId,tick,stock,demand,unitCopper,available:stock>0};
+ // Conservative liquidation policy for the single local market.
+ const sellUnitCopper=Math.min(Math.ceil(good.baseCopper/2)-1,Math.max(1,Math.floor(unitCopper*60/100)));
+ const saleCapacity=Math.max(0,Math.min(economicStockLimit-stock,Math.floor(account.copper/sellUnitCopper)));
+ return {marketId,commodityId,tick,stock,demand,unitCopper,available:stock>0,sellUnitCopper,saleCapacity};
 }
 function replay(s){
  if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
@@ -61,6 +64,13 @@ function replay(s){
    if(q.unitCopper>p.maxUnitCopper||q.stock<p.quantity)fail('cotización no disponible');
    kind='player-trade';payload={sellerId:p.marketId,buyerId:p.heroId,placeId:p.placeId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.unitCopper};
    receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.unitCopper});
+  }else if(e.kind==='player-sale'){
+   const p=e.payload;
+   if(!exact(p,['marketId','heroId','placeId','commodityId','quantity','minUnitCopper'])||!int(p.quantity,1,20)||!int(p.minUnitCopper,1,10000)||marketById.get(p.marketId)?.placeId!==p.placeId)fail('venta del héroe inválida');
+   const q=quote(economy,p.marketId,p.commodityId,e.tick);
+   if(q.sellUnitCopper<p.minUnitCopper||q.saleCapacity<p.quantity)fail('recompra no disponible');
+   kind='player-sale';payload={sellerId:p.heroId,buyerId:p.marketId,placeId:p.placeId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.sellUnitCopper};
+   receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.sellUnitCopper});
   }else fail('transición desconocida');
   economy=appendEconomicEvent(economy,{id:e.id,seq:economy.revision+1,tick:e.tick,kind,payload,evidenceId:e.evidenceId},economy.revision).nextState;
   seen.add(e.id);proofs.add(e.evidenceId);last=e.tick;

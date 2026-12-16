@@ -18,7 +18,7 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'market-sell':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
@@ -116,6 +116,8 @@ function actionMinutes(a,placeId,tick){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-buy'){
   if(!exact(a,['kind','commodityId','quantity','maxUnitCopper'])||!localMarkets.has(placeId)||!goodIds.has(a.commodityId)||!Number.isSafeInteger(a.quantity)||a.quantity<1||a.quantity>20||!Number.isSafeInteger(a.maxUnitCopper)||a.maxUnitCopper<1||a.maxUnitCopper>10000)fail('compra local inválida');
+ }else if(a.kind==='market-sell'){
+  if(!exact(a,['kind','commodityId','quantity','minUnitCopper'])||!localMarkets.has(placeId)||!goodIds.has(a.commodityId)||!Number.isSafeInteger(a.quantity)||a.quantity<1||a.quantity>20||!Number.isSafeInteger(a.minUnitCopper)||a.minUnitCopper<1||a.minUnitCopper>10000)fail('venta local inválida');
  }else if(Object.hasOwn(membershipActions,a.kind)){
   if(!exact(a,['kind','factionId'])||institutions.get(a.factionId)?.seatId!==placeId)fail('institución local incompatible');
  }else if(!exact(a,['kind']))fail('campos de acción no autorizados');
@@ -124,7 +126,7 @@ function actionMinutes(a,placeId,tick){
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;const events=[],purchases=[],proceedings=[],dialogue=[],perDay=new Map();
+ let tick=0;const events=[],purchases=[],sales=[],proceedings=[],dialogue=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
   tick+=actionMinutes(a,s.locationId,tick);
   if(tick>MAX)fail('límite de simulación');
@@ -140,6 +142,8 @@ function replayFacts(s,expected){
    if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:result.proofId?'verified:gameplay-social:'+(i+1)+':source:'+result.proofId.split(':').at(-1):recordId});
   }else if(a.kind==='market-buy'){
    purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
+  }else if(a.kind==='market-sell'){
+   sales.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,minUnitCopper:a.minUnitCopper}});
   }else if(Object.hasOwn(membershipActions,a.kind)){
    const day=Math.ceil(tick/DAY),count=(perDay.get(day)??0)+1;
    if(count>12)fail('límite diario de actos institucionales');perDay.set(day,count);
@@ -153,7 +157,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,events,purchases,proceedings,dialogue,continuity,institutionState};
+ return {tick,events,purchases,sales,proceedings,dialogue,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -164,7 +168,7 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
- const {events,purchases,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const {events,purchases,sales,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
  const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
  // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
  for(const e of events){
@@ -177,6 +181,10 @@ function worldAt(s,tick){
  for(const p of purchases){
   const day=days[Math.ceil(p.tick/DAY)-1];
   if(day)(day.economy.purchases??=[]).push(p);
+ }
+ for(const p of sales){
+  const day=days[Math.ceil(p.tick/DAY)-1];
+  if(day)(day.economy.sales??=[]).push(p);
  }
  for(const {tick:at,...e} of proceedings){
   const day=days[Math.ceil(at/DAY)-1];
@@ -192,7 +200,7 @@ function marketAt(s,expected,world){
  const facts=replayFacts(s,expected),closedTick=world.startTick+world.revision*DAY;
  const base=createEconomicSimulation(s.campaignId,world.startTick);
  const frames=world.days.map(d=>d.economy);
- return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick);
+ return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick,facts.sales.filter(p=>p.tick>closedTick));
 }
 export function gameplayMarketView(s,expected){
  const tick=replay(s,expected),world=worldAt(s,tick),local=localMarkets.get(s.locationId);
@@ -200,7 +208,7 @@ export function gameplayMarketView(s,expected){
  const v=marketAt(s,expected,world),player=v.economy.accounts.find(a=>a.id===s.heroId);
  return freeze({tick,marketId:local.id,placeId:s.locationId,
   wallet:{copper:player?.copper??playerStartingCopper,stock:player?.stock??Object.fromEntries(commodities.map(c=>[c.id,0]))},
-  quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId)});
+  quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId),saleReceipts:v.receipts.filter(q=>q.sellerId===s.heroId)});
 }
 export function gameplayInstitutionView(s,expected){
  const facts=replayFacts(s,expected),v=factionEvolutionView(facts.institutionState,facts.tick);
@@ -268,7 +276,7 @@ async function decode(raw,expected){
  if(!exact(e,['payload','checksum'])||typeof e.payload!=='string'||e.checksum!==await digest(e.payload))fail('integridad inválida');
  const s=JSON.parse(e.payload),facts=replayFacts(s,expected);
  const world=worldAt(s,facts.tick);
- if(facts.purchases.length)marketAt(s,expected,world);
+ if(facts.purchases.length||facts.sales.length)marketAt(s,expected,world);
  return freeze(s);
 }
 function bundle(primary,backup){const raw=JSON.stringify({format:'aegiron.gameplay-clock',version:1,primary,backup});if(!fits(raw))fail('tamaño excesivo');return raw;}
@@ -311,7 +319,7 @@ export async function commitGameplaySession(storage,expected,a,revision){
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.
  const world=worldAt(n,tick+minutes);
- if(n.actions.some(x=>x.kind==='market-buy'))marketAt(n,expected,world);
+ if(n.actions.some(x=>x.kind==='market-buy'||x.kind==='market-sell'))marketAt(n,expected,world);
  const status=await write(storage,raw,bundle(await encode(n,expected),parseSlots(raw).primary));
  return status==='committed'?{status,session:freeze(n)}:{status};
 }

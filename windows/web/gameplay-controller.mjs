@@ -20,6 +20,8 @@ function project(s,identity,snapshot){
   if(market)for(const q of market.quotes){
    const maxQuantity=Math.min(20,q.stock,Math.floor(market.wallet.copper/q.unitCopper));
    if(maxQuantity>0)options.push({kind:'market-buy',commodityId:q.commodityId,maxQuantity,unitCopper:q.unitCopper,minutes:15});
+   const maxSaleQuantity=Math.min(20,market.wallet.stock[q.commodityId]??0,q.saleCapacity);
+   if(maxSaleQuantity>0)options.push({kind:'market-sell',commodityId:q.commodityId,maxQuantity:maxSaleQuantity,unitCopper:q.sellUnitCopper,minutes:15});
   }
   if(local.remainingActs>0)for(const f of local.institutions)for(const kind of f.actions)options.push({kind,factionId:f.id,minutes:15});
  }
@@ -38,6 +40,10 @@ function resolve(a,options){
  if(a.kind==='market-buy'&&exact(a,['kind','commodityId','quantity','maxUnitCopper'])){
   const q=options.find(o=>o.kind===a.kind&&o.commodityId===a.commodityId);
   if(q&&Number.isSafeInteger(a.quantity)&&a.quantity>=1&&a.quantity<=q.maxQuantity&&a.maxUnitCopper===q.unitCopper)return {...a};
+ }
+ if(a.kind==='market-sell'&&exact(a,['kind','commodityId','quantity','minUnitCopper'])){
+  const q=options.find(o=>o.kind===a.kind&&o.commodityId===a.commodityId);
+  if(q&&Number.isSafeInteger(a.quantity)&&a.quantity>=1&&a.quantity<=q.maxQuantity&&a.minUnitCopper===q.unitCopper)return {...a};
  }
  if(['faction-apply','faction-withdraw','faction-resign'].includes(a.kind)&&exact(a,['kind','factionId'])&&options.some(o=>o.kind===a.kind&&o.factionId===a.factionId))return {...a};
  return null;

@@ -26,11 +26,15 @@ function render(v){
  list('inventory',Object.entries(v.market.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
  $('time-actions').replaceChildren(...v.options.filter(o=>['wait-quarter','wait-hour','rest-time'].includes(o.kind)).map(o=>button(o.label,()=>act({kind:o.kind},v))));
  $('market').replaceChildren(...v.market.quotes.map(q=>{
-  const row=el('div');row.className='entry';row.append(el('h3',names.get(q.commodityId)||q.commodityId),el('p',q.unitCopper+' cobres por unidad · Existencias: '+q.stock));
+  const row=el('div');row.className='entry';row.append(el('h3',names.get(q.commodityId)||q.commodityId),el('p','Compra: '+q.unitCopper+' cobres · Venta: '+q.sellUnitCopper+' cobres · Existencias: '+q.stock));
   const o=v.options.find(x=>x.kind==='market-buy'&&x.commodityId===q.commodityId);
   if(o){const label=el('label','Cantidad');const n=el('input');n.type='number';n.min='1';n.max=String(o.maxQuantity);n.step='1';n.value='1';n.setAttribute('aria-label','Cantidad de '+(names.get(q.commodityId)||q.commodityId));label.append(n);
    const b=button('Comprar '+(names.get(q.commodityId)||q.commodityId),()=>{const quantity=Number(n.value);if(!Number.isSafeInteger(quantity)||quantity<1||quantity>o.maxQuantity){message('Cantidad fuera del rango permitido.');return}act({kind:'market-buy',commodityId:o.commodityId,quantity,maxUnitCopper:o.unitCopper},v)});row.append(label,b);
   }else row.append(el('p','Compra no disponible.'));
+  const sale=v.options.find(x=>x.kind==='market-sell'&&x.commodityId===q.commodityId);
+  if(sale){const label=el('label','Cantidad a vender');const n=el('input');n.type='number';n.min='1';n.max=String(sale.maxQuantity);n.step='1';n.value='1';n.setAttribute('aria-label','Cantidad a vender de '+(names.get(q.commodityId)||q.commodityId));label.append(n);
+   const b=button('Vender '+(names.get(q.commodityId)||q.commodityId),()=>{const quantity=Number(n.value);if(!Number.isSafeInteger(quantity)||quantity<1||quantity>sale.maxQuantity){message('Cantidad fuera del rango permitido.');return}act({kind:'market-sell',commodityId:sale.commodityId,quantity,minUnitCopper:sale.unitCopper},v)});row.append(label,b);
+  }else row.append(el('p','Venta no disponible.'));
   return row;
  }));
  $('institutions').replaceChildren(...v.institutions.map(f=>{

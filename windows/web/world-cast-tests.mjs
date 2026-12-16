@@ -1457,3 +1457,71 @@ test('W08.5 verified social: economic receipt and social recognition use distinc
  assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:maela').trust,15);
  assert.equal((await candidateView(s)).commitments[0].status,'fulfilled');
 });
+
+// W08.5 increment 12: finite local sell-back, preserving the existing ledger and journal.
+const saleGrain=(quantity=1,minUnitCopper=1)=>({kind:'market-sell',commodityId:'grain',quantity,minUnitCopper});
+async function sellLocalGrain(storage,quantity=1){
+ const v=await candidateView(storage),q=v.options.find(x=>x.kind==='market-sell'&&x.commodityId==='grain');
+ assert.ok(q);return executeCanonicalScenario(storage,usIdentity,controllerCommand(v,saleGrain(quantity,q.unitCopper)));
+}
+test('W08.5 sales: atomic exchange conserves money and goods, requires existing hero and actual market cash',()=>{
+ const s=econStart(),buy={sellerId:'market:val',buyerId:'hero:test',placeId:'place:vado-albor',commodityId:'grain',quantity:2,unitCopper:4};
+ const sell={sellerId:buy.buyerId,buyerId:buy.sellerId,placeId:buy.placeId,commodityId:'grain',quantity:1,unitCopper:2};
+ assert.throws(()=>econStep(s,'player-sale',sell));
+ const n=econStep(s,'player-trade',buy),a=econStep(n,'player-sale',sell),before=econView(n),after=econView(a);
+ assert.equal(after.totalCopper,before.totalCopper);assert.deepEqual(after.totalStock,before.totalStock);
+ assert.equal(econAccount(a,'hero:test').copper,94);assert.equal(econAccount(a,'hero:test').stock.grain,1);assert.equal(econAccount(a,'market:val').stock.grain,59);
+ for(const patch of [{quantity:3},{sellerId:'hero:other'},{buyerId:'market:khar'},{buyerId:'reserve:val'},{placeId:'place:kar-drum'},{unitCopper:0}])assert.throws(()=>econStep(n,'player-sale',{...sell,...patch}));
+ const drained=econStep(n,'trade',{sellerId:'reserve:val',buyerId:'market:val',commodityId:'wood',quantity:1,unitCopper:2008});
+ assert.equal(econAccount(drained,'market:val').copper,0);assert.throws(()=>econStep(drained,'player-sale',sell),/venta sin respaldo/);
+});
+test('W08.5 sales: bid is below minimum retail ask, capacity uses market cash and sales do not increase demand',()=>{
+ let s=marketStart();const p={marketId:'market:val',heroId:'hero:test',placeId:'place:vado-albor',commodityId:'grain',quantity:2,maxUnitCopper:4};
+ s=marketStep(s,'player-purchase',p);
+ const before=marketQuote(s,'market:val','grain',2),sale={marketId:p.marketId,heroId:p.heroId,placeId:p.placeId,commodityId:p.commodityId,quantity:1,minUnitCopper:before.sellUnitCopper};
+ assert.ok(before.sellUnitCopper<4);assert.throws(()=>marketStep(s,'player-sale',{...sale,minUnitCopper:before.sellUnitCopper+1}));
+ const n=marketStep(s,'player-sale',sale),after=marketQuote(n,'market:val','grain',2);
+ assert.equal(after.demand,before.demand);assert.equal(after.stock,before.stock+1);
+ assert.equal(dynamicMarketView(n,2).receipts.at(-1).sellerId,p.heroId);
+ for(const q of dynamicMarketView(n,2).quotes){const good=commodities.find(x=>x.id===q.commodityId);assert.ok(q.sellUnitCopper<Math.ceil(good.baseCopper/2));assert.ok(q.saleCapacity>=0)}
+ const cash=dynamicMarketView(n,2).economy.accounts.find(x=>x.id==='market:val').copper;
+ assert.equal(after.saleCapacity,Math.min(1000000-after.stock,Math.floor(cash/after.sellUnitCopper)));
+});
+test('W08.5 sales: local options reject empty inventory, invented price, extra fields and excess quantity',async()=>{
+ const s=await candidateStorage(),v=await candidateView(s),raw=await s.read();
+ assert.ok(!v.options.some(x=>x.kind==='market-sell'));assert.equal((await dialogueStep(s,saleGrain())).status,'rejected');assert.equal(await s.read(),raw);
+ assert.equal((await socialReceiptBuy(s)).status,'committed');
+ const w=await candidateView(s),o=w.options.find(x=>x.kind==='market-sell'&&x.commodityId==='grain'),saved=await s.read();
+ assert.equal(o.maxQuantity,1);assert.equal(o.unitCopper,w.market.quotes.find(x=>x.commodityId==='grain').sellUnitCopper);
+ for(const a of [saleGrain(2,o.unitCopper),saleGrain(1,o.unitCopper+1),{...saleGrain(1,o.unitCopper),heroId:'hero:other'},saleGrain(0,o.unitCopper)])assert.equal((await dialogueStep(s,a)).status,'rejected');
+ assert.equal(await s.read(),saved);assert.equal((await sellLocalGrain(s)).status,'committed');
+ const x=await candidateView(s);assert.equal(x.market.wallet.copper,96+o.unitCopper);assert.equal(x.market.wallet.stock.grain,0);assert.equal(x.market.saleReceipts.length,1);assert.equal(x.market.receipts.length,1);
+});
+test('W08.5 sales: repeated local buy and sell cycles lose copper, stale requests cannot settle twice',async()=>{
+ const s=await candidateStorage();let previous=100;
+ for(let i=0;i<3;i++){
+  assert.equal((await socialReceiptBuy(s)).status,'committed');
+  const v=await candidateView(s),q=v.options.find(x=>x.kind==='market-sell'&&x.commodityId==='grain'),cmd=controllerCommand(v,saleGrain(1,q.unitCopper));
+  const rr=await Promise.all([executeCanonicalScenario(s,usIdentity,cmd),executeCanonicalScenario(s,usIdentity,cmd)]);
+  assert.deepEqual(rr.map(x=>x.status).sort(),['committed','conflict']);
+  const w=await candidateView(s);assert.ok(w.market.wallet.copper<previous);previous=w.market.wallet.copper;assert.equal(w.market.wallet.stock.grain,0);
+ }
+});
+test('W08.5 sales: transfer and recovery preserve both ledger directions without changing archive format',async()=>{
+ const s=await candidateStorage();await socialReceiptBuy(s);await sellLocalGrain(s);
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');assert.deepEqual(await candidateView(target),await candidateView(s));
+ const slots=JSON.parse(await target.read());slots.primary='bad';target.replace(JSON.stringify(slots));const rec=await canonicalArchiveInfo(await target.read(),usIdentity);
+ assert.equal((await recoverCanonicalCampaign(target,usIdentity,rec.revision,rec.token)).status,'committed');
+ const v=await candidateView(target);assert.equal(v.market.wallet.copper,96);assert.equal(v.market.wallet.stock.grain,1);assert.equal(v.market.saleReceipts.length,0);
+});
+test('W08.5 sales: day ordering survives world closure and a sale cannot count as new purchase proof',async()=>{
+ const s=await maelaCampaign();await socialReceiptBuy(s);await dialogueStep(s,maelaIntent('ask-proof'));await dialogueStep(s,maelaIntent('pledge-receipt'));await sellLocalGrain(s);
+ assert.equal((await candidateView(s)).commitments[0].status,'awaiting-purchase');assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'rejected');
+ await socialReceiptBuy(s);await sellLocalGrain(s);assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'committed');
+ await dialogueStep(s,{kind:'rest-time'});await dialogueStep(s,{kind:'rest-time'});
+ const r=await inspectGameplaySession(await s.read(),usIdentity);assert.equal(r.status,'ready');const w=gameplayConfirmedWorld(r.session,usIdentity),v=unifiedWorldView(w);
+ assert.equal(w.revision,1);assert.equal(v.chronicle.filter(x=>x.kind==='player-purchase').length,2);assert.equal(v.chronicle.filter(x=>x.kind==='player-sale').length,2);
+ assert.equal(v.chronicle.filter(x=>x.category==='social').length,1);assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:maela').trust,15);
+ assert.equal((await candidateView(s)).market.wallet.stock.grain,0);
+});
