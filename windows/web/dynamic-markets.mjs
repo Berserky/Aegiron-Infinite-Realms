@@ -80,6 +80,10 @@ function applyMarketEvent(r,e){
    if(q.sellUnitCopper<p.minUnitCopper||q.saleCapacity<p.quantity)fail('recompra no disponible');
    kind='player-sale';payload={sellerId:p.heroId,buyerId:p.marketId,placeId:p.placeId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.sellUnitCopper};
    receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.sellUnitCopper});
+  }else if(e.kind==='player-provisions'){
+   const p=e.payload;
+   if(!exact(p,['heroId','grain','water']))fail('consumo del héroe inválido');
+   kind='player-provisions';payload=p;
   }else fail('transición desconocida');
   economy=appendEconomicEvent(economy,{id:e.id,seq:economy.revision+1,tick:e.tick,kind,payload,evidenceId:e.evidenceId},economy.revision).nextState;
  // The prior cached projection may be used by another branch or retry. Never mutate it.

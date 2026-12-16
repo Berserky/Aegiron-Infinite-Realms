@@ -49,7 +49,7 @@ export async function executeCanonicalScenario(storage,identity,command){
 // Archive v1 is the original bounded journal container, not a second save schema.
 // The checksum detects corruption; it is not a signature or anti-cheat mechanism.
 export const canonicalArchiveMaxBytes=500000;
-const scenarioActions=new Set(Object.keys(labels));
+const scenarioActions=new Set([...Object.keys(labels),'travel-funded']);
 function compatible(s){return s.locationId===placeId&&s.actions.every(a=>scenarioActions.has(a.kind))}
 async function archiveToken(raw){return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,'0')).join('')}
 export async function canonicalArchiveInfo(raw,identity){

@@ -37,7 +37,7 @@ export async function gameplayControllerView(storage,identity){
 function resolve(a,options){
  if(!a||typeof a.kind!=='string')return null;
  if(time.some(([kind])=>kind===a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {kind:a.kind};
- if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a};
+ if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a,kind:'travel-funded'};
  if(a.kind==='talk'&&exact(a,['kind','npcId'])&&options.some(o=>o.kind==='talk'&&o.npcId===a.npcId))return {kind:'resolved-dialogue',npcId:a.npcId};
  if(a.kind==='dialogue-choice'&&exact(a,['kind','npcId','choiceId'])&&options.some(o=>o.kind===a.kind&&o.npcId===a.npcId&&o.choiceId===a.choiceId))return {...a};
  if(a.kind==='market-buy'&&exact(a,['kind','commodityId','quantity','maxUnitCopper'])){

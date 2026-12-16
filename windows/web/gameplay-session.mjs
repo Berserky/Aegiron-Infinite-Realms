@@ -43,15 +43,20 @@ export const candidateTravelRoutes=freeze([road.id]);
 function routeFrom(placeId){
  if(placeId!==vado&&placeId!==villa)return null;
  const toId=placeId===vado?villa:vado,minutes=(placeId===vado?road.reverseHours:road.durationHours)*60;
- return {connectionId:road.id,fromId:placeId,toId,destination:locations.get(toId).name,mode:road.mode,distanceKm:road.distanceKm,minutes,supplies:{grain:Math.ceil(minutes/DAY),water:Math.ceil(minutes/DAY)}};
+ // Bulk sacks/barrels provision two calendar days in the new candidate rule.
+ const units=Math.ceil(minutes/(2*DAY)),reverseMinutes=(placeId===vado?road.durationHours:road.reverseHours)*60;
+ const reserve=placeId===vado?Math.ceil(reverseMinutes/(2*DAY)):0;
+ return {connectionId:road.id,fromId:placeId,toId,destination:locations.get(toId).name,mode:road.mode,distanceKm:road.distanceKm,minutes,supplies:{grain:units,water:units},requiredSupplies:{grain:units+reserve,water:units+reserve},returnReserve:{grain:reserve,water:reserve},returnMinutes:placeId===vado?reverseMinutes:0,costCopper:0};
+
 }
-function supplyStock(purchases,sales){
+function supplyStock(purchases,sales,provisions=[]){
  const stock={grain:0,water:0};
  for(const p of purchases)if(Object.hasOwn(stock,p.payload.commodityId))stock[p.payload.commodityId]+=p.payload.quantity;
  for(const p of sales)if(Object.hasOwn(stock,p.payload.commodityId))stock[p.payload.commodityId]-=p.payload.quantity;
+ for(const p of provisions)for(const k of Object.keys(stock))stock[k]-=p.payload[k];
  return stock;
 }
-function hasSupplies(route,stock){return Object.keys(route.supplies).every(k=>stock[k]>=route.supplies[k]);}
+function hasSupplies(required,stock){return Object.keys(required).every(k=>stock[k]>=required[k]);}
 const maelaChoices=freeze([
  {choiceId:'ask-records',label:'Preguntar por las obras del corredor'},
  {choiceId:'ask-proof',label:'Preguntar qué pruebas admite'},
@@ -124,7 +129,7 @@ function resolveDialogue(a,history,relation,purchases,tick){
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
 function actionMinutes(a,placeId,tick,origin=placeId){
- if(a?.kind==='travel'){
+ if(a?.kind==='travel'||a?.kind==='travel-funded'){
   const route=origin===vado?routeFrom(placeId):null;
   if(!route||!exact(a,['kind','connectionId','toId'])||a.connectionId!==route.connectionId||a.toId!==route.toId)fail('ruta de viaje no autorizada');
   return route.minutes;
@@ -148,16 +153,19 @@ function actionMinutes(a,placeId,tick,origin=placeId){
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0,placeId=s.locationId;const events=[],purchases=[],sales=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
+ let tick=0,placeId=s.locationId;const events=[],purchases=[],sales=[],provisions=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
   tick+=actionMinutes(a,placeId,tick,s.locationId);
   if(tick>MAX)fail('límite de simulación');
-  if(a.kind==='travel'){
-   const route=routeFrom(placeId);
-   // Journal inventory is verified by W07 at commit/decode; no caller-supplied supplies.
-   if(!hasSupplies(route,supplyStock(purchases,sales)))fail('provisiones insuficientes');
-   journeys.push({connectionId:route.connectionId,fromId:placeId,toId:route.toId,departedAt:departure,arrivedAt:tick,distanceKm:route.distanceKm,mode:route.mode});
+  if(a.kind==='travel'||a.kind==='travel-funded'){
+   const route=routeFrom(placeId),funded=a.kind==='travel-funded';
+   const legacyUnits=Math.ceil(route.minutes/DAY),required=funded?route.requiredSupplies:{grain:legacyUnits,water:legacyUnits};
+   // Old journal actions retain their historical reservation-only semantics.
+   if(!hasSupplies(required,supplyStock(purchases,sales,provisions)))fail('provisiones insuficientes');
+   if(funded&&tick+route.returnMinutes>MAX)fail('tiempo insuficiente para regresar');
+   if(funded)provisions.push({tick:departure+1,evidenceId:'verified:gameplay-action:'+(i+1),payload:{heroId:s.heroId,...route.supplies}});
+   journeys.push({connectionId:route.connectionId,fromId:placeId,toId:route.toId,departedAt:departure,arrivedAt:tick,distanceKm:route.distanceKm,mode:route.mode,consumed:funded?{...route.supplies}:{grain:0,water:0},costCopper:0});
    placeId=route.toId;
   }else if(a.kind==='resolved-social'){
    // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
@@ -186,7 +194,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,placeId,journeys,events,purchases,sales,proceedings,dialogue,continuity,institutionState};
+ return {tick,placeId,journeys,events,purchases,sales,provisions,proceedings,dialogue,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -197,7 +205,7 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
- const {events,purchases,sales,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const {events,purchases,sales,provisions,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
  const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
  // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
  for(const e of events){
@@ -215,6 +223,10 @@ function worldAt(s,tick){
   const day=days[Math.ceil(p.tick/DAY)-1];
   if(day)(day.economy.sales??=[]).push(p);
  }
+ for(const p of provisions){
+  const day=days[Math.ceil(p.tick/DAY)-1];
+  if(day)(day.economy.provisions??=[]).push(p);
+ }
  for(const {tick:at,...e} of proceedings){
   const day=days[Math.ceil(at/DAY)-1];
   if(day)day.institutions.push(e);
@@ -229,7 +241,7 @@ function marketAt(s,expected,world){
  const facts=replayFacts(s,expected),closedTick=world.startTick+world.revision*DAY;
  const base=createEconomicSimulation(s.campaignId,world.startTick);
  const frames=world.days.map(d=>d.economy);
- return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick,facts.sales.filter(p=>p.tick>closedTick));
+ return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick,facts.sales.filter(p=>p.tick>closedTick),facts.provisions.filter(p=>p.tick>closedTick));
 }
 function walletFrom(v,heroId){
  const player=v.economy.accounts.find(a=>a.id===heroId);
@@ -286,9 +298,9 @@ export function gameplayDialogueView(s,expected){
 }
 export function gameplayTravelView(s,expected){
  const facts=replayFacts(s,expected),route=s.locationId===vado?routeFrom(facts.placeId):null;
- const stock=supplyStock(facts.purchases,facts.sales),routes=[];
+ const stock=supplyStock(facts.purchases,facts.sales,facts.provisions),routes=[];
  if(route){
-  const supplied=hasSupplies(route,stock),withinLimit=facts.tick+route.minutes<=MAX;
+  const supplied=hasSupplies(route.requiredSupplies,stock),withinLimit=facts.tick+route.minutes+route.returnMinutes<=MAX;
   routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});
  }
  return freeze({routes,history:facts.journeys.map(x=>({...x}))});
@@ -322,7 +334,7 @@ async function decode(raw,expected){
  if(!exact(e,['payload','checksum'])||typeof e.payload!=='string'||e.checksum!==await digest(e.payload))fail('integridad inválida');
  const s=JSON.parse(e.payload),facts=replayFacts(s,expected);
  const world=worldAt(s,facts.tick);
- if(facts.purchases.length||facts.sales.length)marketAt(s,expected,world);
+ if(facts.purchases.length||facts.sales.length||facts.provisions.length)marketAt(s,expected,world);
  return freeze(s);
 }
 function bundle(primary,backup){const raw=JSON.stringify({format:'aegiron.gameplay-clock',version:1,primary,backup});if(!fits(raw))fail('tamaño excesivo');return raw;}
@@ -360,12 +372,14 @@ export async function commitGameplaySession(storage,expected,a,revision){
   return sameAction(s.actions[revision],a)?{status:'duplicate',session:s}:{status:'conflict'};
  }
  if(revision!==s.revision)return {status:'conflict'};
+ // Reservation-only travel is a legacy replay operation, not a new command.
+ if(a?.kind==='travel')fail('viaje histórico no autorizado para nuevas acciones');
  const {tick,placeId}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId);
  if(tick+minutes>MAX)return {status:'limit'};
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.
  const world=worldAt(n,tick+minutes);
- if(n.actions.some(x=>x.kind==='market-buy'||x.kind==='market-sell'))marketAt(n,expected,world);
+ if(n.actions.some(x=>x.kind==='market-buy'||x.kind==='market-sell'||x.kind==='travel-funded'))marketAt(n,expected,world);
  const status=await write(storage,raw,bundle(await encode(n,expected),parseSlots(raw).primary));
  return status==='committed'?{status,session:freeze(n)}:{status};
 }

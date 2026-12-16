@@ -23,7 +23,7 @@ const freightKinds=['dispatch','arrive','delay','loss'];
 export function emptyEconomicDay(tick){return {tick,productionFactors:[],freight:[]}}
 function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
 function validateFrame(f,r){
- if(!exact(f,[...frameKeys,...['purchases','sales'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
+ if(!exact(f,[...frameKeys,...['purchases','sales','provisions'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
  const seen=new Set();
  for(const x of f.productionFactors){
   if(!exact(x,['regionId','percent'])||!profiles.has(x.regionId)||seen.has(x.regionId)||!int(x.percent,0,100))fail('factor de producción inválido');
@@ -31,10 +31,10 @@ function validateFrame(f,r){
  }
  for(const x of f.freight)if(!exact(x,['kind','payload','evidenceId'])||!freightKinds.includes(x.kind)||typeof x.evidenceId!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,110}$/.test(x.evidenceId))fail('transporte sin evidencia');
 }
-function applyPlayerTransactions(r,purchases,sales,endTick){
- if(!Array.isArray(purchases)||!Array.isArray(sales)||purchases.length+sales.length>96||!int(endTick,r.tick,r.tick+DAY))fail('transacciones del día inválidas');
+function applyPlayerTransactions(r,purchases,sales,endTick,provisions=[]){
+ if(!Array.isArray(purchases)||!Array.isArray(sales)||!Array.isArray(provisions)||purchases.length+sales.length+provisions.length>96||!int(endTick,r.tick,r.tick+DAY))fail('transacciones del día inválidas');
  const rows=[];
- for(const [kind,items] of [['player-purchase',purchases],['player-sale',sales]]){
+ for(const [kind,items] of [['player-purchase',purchases],['player-sale',sales],['player-provisions',provisions]]){
   let last=r.tick;
   for(const x of items){
    if(!exact(x,['tick','payload','evidenceId'])||!int(x.tick,last,endTick)||x.tick<=r.tick||typeof x.evidenceId!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,85}$/.test(x.evidenceId))fail('transacción sin evidencia o reloj inválido');
@@ -43,7 +43,7 @@ function applyPlayerTransactions(r,purchases,sales,endTick){
  }
  rows.sort((a,b)=>a.x.tick-b.x.tick);
  for(const [i,{kind,x}] of rows.entries()){
-  if(i&&rows[i-1].x.tick===x.tick&&(kind==='player-sale'||rows[i-1].kind==='player-sale'))fail('transacciones simultáneas incompatibles');
+  if(i&&rows[i-1].x.tick===x.tick&&(kind!=='player-purchase'||rows[i-1].kind!=='player-purchase'))fail('transacciones simultáneas incompatibles');
   const seq=r.markets.revision+1;
   r.markets=appendMarketEvent(r.markets,{id:'sim-econ:'+seq,seq,tick:x.tick,kind,payload:x.payload,evidenceId:x.evidenceId},r.markets.revision).nextState;
  }
@@ -51,7 +51,7 @@ function applyPlayerTransactions(r,purchases,sales,endTick){
 function apply(r,f){
  validateFrame(f,r);const tick=f.tick,report=[];
  // Intraday purchases settle before closing production, freight and consumption.
- if(Object.hasOwn(f,'purchases')||Object.hasOwn(f,'sales'))applyPlayerTransactions(r,Object.hasOwn(f,'purchases')?f.purchases:[],Object.hasOwn(f,'sales')?f.sales:[],tick);
+ if(['purchases','sales','provisions'].some(k=>Object.hasOwn(f,k)))applyPlayerTransactions(r,Object.hasOwn(f,'purchases')?f.purchases:[],Object.hasOwn(f,'sales')?f.sales:[],tick,Object.hasOwn(f,'provisions')?f.provisions:[]);
  function event(kind,payload,evidenceId){
   const seq=r.markets.revision+1;
   r.markets=appendMarketEvent(r.markets,{id:'sim-econ:'+seq,seq,tick,kind,payload,evidenceId:evidenceId??'sim-econ-proof:'+seq},r.markets.revision).nextState;
@@ -107,9 +107,9 @@ export function economicSimulationView(s){
 }
 
 // Projection of the open day. Never persists separately from the authoritative gameplay journal.
-export function economicOpenDayView(s,purchases,tick,sales=[]){
+export function economicOpenDayView(s,purchases,tick,sales=[],provisions=[]){
  const r=replay(s);
  if(!int(tick,r.tick,r.tick+DAY-1))fail('reloj intradía inválido');
- applyPlayerTransactions(r,purchases,sales,tick);
+ applyPlayerTransactions(r,purchases,sales,tick,provisions);
  return dynamicMarketView(r.markets,tick);
 }

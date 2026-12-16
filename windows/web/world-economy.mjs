@@ -45,6 +45,7 @@ const fields={
  trade:['sellerId','buyerId','commodityId','quantity','unitCopper'],
  'player-trade':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  'player-sale':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
+ 'player-provisions':['heroId','grain','water'],
  dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
  arrive:['shipmentId'],
  delay:['shipmentId','minutes'],
@@ -82,6 +83,9 @@ function replay(s){
     sh.remaining-=q;sh.lost+=q;
     if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;}
    }
+  }else if(e.kind==='player-provisions'){
+   if(!player||player.id!==p.heroId||!int(p.grain,1,20)||!int(p.water,1,20)||player.stock.grain<p.grain||player.stock.water<p.water)fail('provisiones del héroe sin respaldo');
+   change(player,'grain',-p.grain);change(player,'water',-p.water);
   }else if(!goods.has(g)||!int(q,1,STOCK))fail('mercancía o cantidad inválida');
   else if(e.kind==='player-trade'){
    const seller=account(rows,p.sellerId);
