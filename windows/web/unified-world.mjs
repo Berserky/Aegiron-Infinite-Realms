@@ -42,7 +42,7 @@ function compose(s){
   for(const kind of ['purchases','sales','provisions'])if(Object.hasOwn(d.economy,kind)){
    const rows=d.economy[kind];
    if(!Array.isArray(rows)||(transactionCount+=rows.length)>96)fail('transacciones inválidas');
-   for(const x of rows){if(x?.payload?.heroId!==s.heroId)fail('héroe económico ajeno a la campaña');proof(x?.evidenceId);}
+   for(const x of rows){if(x?.payload?.heroId!==s.heroId)fail(kind==='purchases'?'comprador ajeno a la campaña':kind==='sales'?'vendedor ajeno a la campaña':'consumo de héroe ajeno a la campaña');proof(x?.evidenceId);}
   }
   days.push(d.economy);
   // Political proceedings take effect at the close of the game day in recorded order.

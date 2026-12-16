@@ -1037,6 +1037,10 @@ test('W08.5 economy: recovery restores cash, purchased inventory and market toge
 test('W08.5 economy: foreign heroes and reused evidence are rejected by the unified world',()=>{
  const d=emptyWorldDay(1440);d.economy.purchases=[{tick:15,evidenceId:'verified:commerce-test',payload:{marketId:'market:val',heroId:'hero:other',placeId:localMarketPlace,commodityId:'grain',quantity:1,maxUnitCopper:8}}];
  assert.throws(()=>advanceUnifiedWorld(uwStart(),[d],0),/comprador ajeno/);
+ const saleDay=emptyWorldDay(1440);saleDay.economy.sales=[{tick:15,evidenceId:'verified:foreign-sale',payload:{heroId:'hero:other'}}];
+ assert.throws(()=>advanceUnifiedWorld(uwStart(),[saleDay],0),/vendedor ajeno/);
+ const provisionDay=emptyWorldDay(1440);provisionDay.economy.provisions=[{tick:15,evidenceId:'verified:foreign-provisions',payload:{heroId:'hero:other',grain:1,water:1}}];
+ assert.throws(()=>advanceUnifiedWorld(uwStart(),[provisionDay],0),/consumo de héroe ajeno/);
  d.economy.purchases[0].payload.heroId=usIdentity.heroId;
  d.economy.purchases.push({...d.economy.purchases[0],tick:30});
  assert.throws(()=>advanceUnifiedWorld(uwStart(),[d],0),/duplicada/);
