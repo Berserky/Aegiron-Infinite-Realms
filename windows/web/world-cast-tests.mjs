@@ -379,3 +379,51 @@ test('W06.3 active treaties can be withdrawn, and chronological replay prevents 
  assert.throws(()=>appendDiplomaticEvent(n,{...e,payload:dipA},s.revision));assert.throws(()=>dipStep(n,'incident',{relationId:'relation:c1',type:'verified-dispute'},{evidenceId:e.evidenceId}));
  assert.deepEqual(diplomacyView(restoreDiplomacy(JSON.parse(JSON.stringify(n))),11),diplomacyView(n,11));assert.ok(Object.isFrozen(n.events[0].payload));
 });
+
+import {createFactionEvolution,restoreFactionEvolution,factionEvolutionView,appendEvolutionEvent} from './faction-evolution.mjs';
+const evoStart=()=>createFactionEvolution('campaign:evolution');
+const evoEvent=(s,kind,payload,patch={})=>({id:'evo:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,kind,payload,evidenceId:'evo-proof:'+(s.revision+1),...patch});
+const evoStep=(s,kind,payload,patch)=>appendEvolutionEvent(s,evoEvent(s,kind,payload,patch),s.revision).nextState;
+const evoView=s=>factionEvolutionView(s,s.events.at(-1)?.tick??0);
+const evoDip=(s,kind,payload)=>evoStep(s,'diplomacy',{kind,payload});
+const evoPower=(s,kind,payload)=>evoDip(s,'power',{kind,payload});
+const founding={factionId:'faction:new-camino',name:'Compañía del Camino',seatId:'place:valdoria-villa',objective:'Mantener equipo y ayudar a viajeros',founders:['npc:sira','npc:elian'],parentId:null,procedure:'verified-founding-consent'};
+test('W06.4 nineteen canonical institutions remain unchanged and new organizations need distinct verified founders',()=>{
+ const s=evoStart();assert.equal(evoView(s).institutions.length,19);
+ assert.throws(()=>evoStep(s,'found',{...founding,founders:['npc:sira','npc:sira']}));
+ assert.throws(()=>evoStep(s,'found',{...founding,seatId:'place:fake'}));
+ const n=evoStep(s,'found',founding),r=evoView(n).institutions.at(-1);assert.equal(r.origin,'found');assert.equal(r.founders.length,2);assert.equal(r.members.length,0);assert.equal(r.membershipAvailable,false);assert.equal(castCanon.factions.length,19);
+ assert.throws(()=>evoStep(n,'found',founding));
+});
+test('W06.4 reforms preserve identity, historical evidence and membership',()=>{
+ let s=evoStart();s=evoStep(s,'reform',{factionId:'faction:org-puentes',objective:'Reparar refugios y puentes con seguridad',procedure:'verified-charter-amendment'});
+ const r=evoView(s).institutions.find(x=>x.id==='faction:org-puentes');assert.equal(r.charterVersion,2);assert.equal(r.members[0].npcId,'npc:taren');
+ assert.throws(()=>evoStep(s,'reform',{factionId:r.id,objective:r.objective,procedure:'verified-charter-amendment'}));
+});
+test('W06.4 schism requires two existing members and never transfers them automatically',()=>{
+ let s=evoStart();const p={...founding,founders:['npc:sira','npc:taren'],parentId:'faction:org-puentes',procedure:'verified-secession-consent'};
+ assert.throws(()=>evoStep(s,'split',p));
+ s=evoPower(s,'membership',{npcId:'npc:sira',factionId:p.parentId,kind:'apply',authority:'individual'});
+ s=evoPower(s,'membership',{npcId:'npc:sira',factionId:p.parentId,kind:'admit',authority:'institution'});
+ s=evoStep(s,'split',p);const v=evoView(s);assert.equal(v.institutions.at(-1).parentId,p.parentId);assert.equal(v.institutions.at(-1).members.length,0);assert.equal(v.institutions.find(x=>x.id===p.parentId).members.filter(x=>x.effectiveStatus==='member').length,2);
+});
+test('W06.4 dissolution invalidates institutional authority while preserving historical membership',()=>{
+ let s=evoStart();s=evoPower(s,'nominate',officePayload(guildOffice,'npc:taren','qualified-member-candidacy'));s=evoPower(s,'confirm',officePayload(guildOffice,'npc:taren','documented-member-selection'));
+ s=evoStep(s,'dissolve',{factionId:'faction:org-puentes',procedure:'verified-dissolution-resolution',reason:'Cierre documentado por sus miembros'});
+ const v=evoView(s),r=v.institutions.find(x=>x.id==='faction:org-puentes'),o=v.offices.find(x=>x.officeId===guildOffice);
+ assert.equal(r.status,'dissolved');assert.equal(r.members[0].effectiveStatus,'institution-closed');assert.equal(o.status,'institution-closed');assert.equal(o.holderId,null);assert.equal(o.historicalHolderId,'npc:taren');assert.equal(factionEvolutionView(s,200000).offices.find(x=>x.officeId===guildOffice).historicalHolderId,'npc:taren');
+ assert.throws(()=>evoPower(s,'membership',{npcId:'npc:sira',factionId:r.id,kind:'apply',authority:'individual'}));assert.throws(()=>evoPower(s,'nominate',officePayload(guildOffice,'npc:taren','qualified-member-candidacy')));
+});
+test('W06.4 collapse closes existing treaties and relations without annexing land',()=>{
+ let s=evoStart();for(const e of dipLeaders().events)s=evoDip(s,e.kind,e.payload);
+ s=evoDip(s,'propose',dipA);s=evoDip(s,'accept',dipB);s=evoDip(s,'ratify',dipA);s=evoDip(s,'ratify',dipB);
+ s=evoStep(s,'collapse',{factionId:'faction:gov-val',procedure:'verified-institutional-failure',reason:'Pérdida documentada de capacidad institucional'});
+ const v=evoView(s);assert.equal(v.treaties[0].status,'institution-closed');assert.equal(v.treaties[0].closedAt,11);assert.equal(v.relations.find(r=>r.id==='relation:c1').available,false);
+ assert.throws(()=>evoDip(s,'incident',{relationId:'relation:c1',type:'verified-dispute'}));assert.equal(castCanon.routes.length,0);assert.equal(castCanon.factions.find(f=>f.id==='faction:gov-val').leaderId,null);
+});
+test('W06.4 replay, campaign isolation and duplicate evidence protection preserve history',()=>{
+ const s=evoStart(),e=evoEvent(s,'found',founding),n=appendEvolutionEvent(s,e,0).nextState;
+ assert.equal(appendEvolutionEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendEvolutionEvent(n,{...e,payload:{...founding,name:'Otra compañía'}},0));
+ assert.throws(()=>evoStep(n,'collapse',{factionId:founding.factionId,procedure:'verified-institutional-failure',reason:'Cierre confirmado'},{evidenceId:e.evidenceId}));
+ assert.deepEqual(evoView(restoreFactionEvolution(JSON.parse(JSON.stringify(n)))),evoView(n));assert.equal(evoView(s).institutions.length,19);assert.ok(Object.isFrozen(n.events[0].payload.founders));
+});
