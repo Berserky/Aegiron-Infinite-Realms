@@ -1651,3 +1651,51 @@ test('W08.5 provisions: one-way stock is insufficient without the return reserve
  await assert.rejects(commitGameplaySession(s,usIdentity,{...travelIntent(travelVilla),kind:'travel-funded'},before.scene.revision),/provisiones/);
  assert.equal(await s.read(),raw);
 });
+
+// W08.5 increment 15: a real second finite market, one wallet, no new genesis money.
+test('W08.5 market arrival: finite subdivision conserves wealth and forbids remote commerce, repeat arrival and foreign heroes',()=>{
+ const initial=econStart(),buy={sellerId:'market:val',buyerId:'hero:test',placeId:'place:vado-albor',commodityId:'grain',quantity:2,unitCopper:4};
+ const s=econStep(initial,'player-trade',buy),before=econView(s),p={heroId:'hero:test',fromId:'place:vado-albor',toId:'place:valdoria-villa'};
+ const villageBuy={...buy,sellerId:'market:val-villa',placeId:p.toId};
+ assert.throws(()=>econStep(s,'player-trade',villageBuy));
+ for(const patch of [{heroId:'hero:other'},{toId:'place:kar-drum'},{fromId:p.toId}])assert.throws(()=>econStep(s,'player-market-arrival',{...p,...patch}));
+ const n=econStep(s,'player-market-arrival',p),after=econView(n);
+ assert.equal(after.totalCopper,before.totalCopper);assert.deepEqual(after.totalStock,before.totalStock);
+ const stall=econAccount(n,'market:val-villa');assert.equal(stall.copper,200);assert.ok(stall.stock.grain>0);
+ assert.equal(econAccount(n,'hero:test').placeId,p.toId);assert.deepEqual(econAccount(n,'hero:test').stock,econAccount(s,'hero:test').stock);
+ assert.throws(()=>econStep(n,'player-market-arrival',p));assert.throws(()=>econStep(n,'player-trade',buy));
+ assert.throws(()=>econStep(n,'produce',{accountId:stall.id,commodityId:'grain',quantity:1}));
+ const b=econStep(n,'player-trade',{...villageBuy,quantity:1}),sold=econStep(b,'player-sale',{sellerId:'hero:test',buyerId:stall.id,placeId:p.toId,commodityId:'grain',quantity:1,unitCopper:2});
+ const back=econStep(sold,'player-market-arrival',{...p,fromId:p.toId,toId:p.fromId});
+ assert.equal(econAccount(back,'hero:test').placeId,p.fromId);assert.equal(econAccount(back,'hero:test').copper,econAccount(s,'hero:test').copper-2);
+ assert.equal(econView(back).totalCopper,before.totalCopper);assert.deepEqual(econView(back).totalStock,before.totalStock);
+ assert.deepEqual(econView(restoreEconomy(JSON.parse(JSON.stringify(back)))),econView(back));
+});
+test('W08.5 village commerce: access is local, persistent, finite and preserves the hero wallet across both roads',async()=>{
+ const s=await candidateStorage(),before=await provisionTravel(s),raw=await s.read(),access={kind:'market-access'};
+ assert.equal((await dialogueStep(s,access)).status,'rejected');assert.equal(await s.read(),raw);
+ assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'committed');
+ const arrived=await candidateView(s);assert.equal(arrived.market,null);assert.ok(arrived.options.some(o=>o.kind===access.kind));
+ assert.equal((await dialogueStep(s,{...access,copper:100})).status,'rejected');
+ assert.equal((await dialogueStep(s,access)).status,'committed');
+ const opened=await candidateView(s);assert.equal(opened.market.marketId,'market:val-villa');assert.deepEqual(opened.wallet,arrived.wallet);
+ assert.ok(opened.market.quotes.length===8);
+ const sale=opened.options.find(o=>o.kind==='market-sell'&&o.commodityId==='grain');assert.ok(sale);
+ assert.equal((await dialogueStep(s,{kind:'market-sell',commodityId:'grain',quantity:1,minUnitCopper:sale.unitCopper})).status,'committed');
+ const sold=await candidateView(s);assert.equal(sold.wallet.copper,opened.wallet.copper+sale.unitCopper);
+ assert.equal(sold.market.saleReceipts.at(-1).placeId,travelVilla);assert.equal(sold.travel.routes[0].available,false);
+ const q=sold.options.find(o=>o.kind==='market-buy'&&o.commodityId==='grain');assert.ok(q);
+ assert.equal((await dialogueStep(s,{kind:'market-buy',commodityId:'grain',quantity:1,maxUnitCopper:q.unitCopper})).status,'committed');
+ const ready=await candidateView(s);assert.equal(ready.market.receipts.at(-1).placeId,travelVilla);assert.equal(ready.travel.routes[0].available,true);
+ const repeatRaw=await s.read();assert.equal((await dialogueStep(s,access)).status,'rejected');assert.equal(await s.read(),repeatRaw);
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
+ const imported=await candidateView(target);assert.deepEqual(imported.wallet,ready.wallet);assert.deepEqual(imported.market,ready.market);
+ assert.equal((await dialogueStep(target,travelIntent(localMarketPlace))).status,'committed');
+ const returned=await candidateView(target);assert.equal(returned.market.marketId,'market:val');assert.equal(returned.wallet.copper,ready.wallet.copper);
+ assert.equal(returned.wallet.stock.grain,0);assert.equal(returned.wallet.stock.water,0);assert.equal(returned.market.receipts.at(-1).placeId,travelVilla);
+ const loaded=await inspectGameplaySession(await target.read(),usIdentity),v=unifiedWorldView(gameplayConfirmedWorld(loaded.session,usIdentity));
+ assert.ok(v.economy.markets.economy.accounts.some(a=>a.id==='market:val-villa'));
+ assert.ok(v.chronicle.some(x=>x.kind==='player-market-arrival'));
+ assert.equal(before.scene.originId,returned.scene.originId);
+});

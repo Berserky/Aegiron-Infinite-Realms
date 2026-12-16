@@ -28,7 +28,7 @@ function compose(s){
   proofs.add(x);
  }
  for(const d of s.days){
-  if(!exact(d,['tick','npcHours','economy','institutions'])||d.tick!==tick+DAY||!Array.isArray(d.npcHours)||d.npcHours.length>24||!Array.isArray(d.institutions)||d.institutions.length>12||!d.economy||!exact(d.economy,['tick','productionFactors','freight',...['purchases','sales','provisions'].filter(k=>Object.hasOwn(d.economy,k))])||d.economy.tick!==d.tick||!Array.isArray(d.economy.freight))fail('día incompatible');
+  if(!exact(d,['tick','npcHours','economy','institutions'])||d.tick!==tick+DAY||!Array.isArray(d.npcHours)||d.npcHours.length>24||!Array.isArray(d.institutions)||d.institutions.length>12||!d.economy||!exact(d.economy,['tick','productionFactors','freight',...['purchases','sales','provisions','marketArrivals'].filter(k=>Object.hasOwn(d.economy,k))])||d.economy.tick!==d.tick||!Array.isArray(d.economy.freight))fail('día incompatible');
   const overrides=new Map();
   for(const f of d.npcHours){
    if(!exact(f,['tick','signals','notices','social'])||!int(f.tick,tick+HOUR,d.tick)||f.tick%HOUR!==0||overrides.has(f.tick)||!Array.isArray(f.social))fail('hora incompatible');
@@ -39,10 +39,10 @@ function compose(s){
   for(let h=tick+HOUR;h<=d.tick;h+=HOUR)hours.push(overrides.get(h)??emptyLivingFrame(h));
   for(const x of d.economy.freight)proof(x?.evidenceId);
   let transactionCount=0;
-  for(const kind of ['purchases','sales','provisions'])if(Object.hasOwn(d.economy,kind)){
+  for(const kind of ['purchases','sales','provisions','marketArrivals'])if(Object.hasOwn(d.economy,kind)){
    const rows=d.economy[kind];
    if(!Array.isArray(rows)||(transactionCount+=rows.length)>96)fail('transacciones inválidas');
-   for(const x of rows){if(x?.payload?.heroId!==s.heroId)fail(kind==='purchases'?'comprador ajeno a la campaña':kind==='sales'?'vendedor ajeno a la campaña':'consumo de héroe ajeno a la campaña');proof(x?.evidenceId);}
+   for(const x of rows){if(x?.payload?.heroId!==s.heroId)fail(kind==='purchases'?'comprador ajeno a la campaña':kind==='sales'?'vendedor ajeno a la campaña':kind==='provisions'?'consumo de héroe ajeno a la campaña':'llegada de héroe ajeno a la campaña');proof(x?.evidenceId);}
   }
   days.push(d.economy);
   // Political proceedings take effect at the close of the game day in recorded order.

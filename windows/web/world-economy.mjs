@@ -35,6 +35,8 @@ export const economicAccounts=freeze(governments.flatMap(g=>[
  {id:'market:'+g.regionId.slice(7),placeId:g.seatId,regionId:g.regionId,kind:'market',ownerId:null,copper:2000,stock:Object.fromEntries(commodities.map(c=>[c.id,regionalCaps[g.regionId]?.[c.id]?60:12]))},
  {id:'reserve:'+g.regionId.slice(7),placeId:g.seatId,regionId:g.regionId,kind:'reserve',ownerId:g.id,copper:1000,stock:Object.fromEntries(commodities.map(c=>[c.id,20]))}
 ]));
+// The village stall is an explicit later subdivision, not a new genesis endowment.
+export const villageMarket=freeze({id:'market:val-villa',placeId:'place:valdoria-villa',regionId:'region:val',kind:'market',ownerId:null});
 const accounts=new Map(economicAccounts.map(a=>[a.id,a]));
 if(accounts.size!==12||economicAccounts.some(a=>!castCanon.locations.some(p=>p.id===a.placeId&&p.regionId===a.regionId)))fail('catálogo');
 const keys=['id','seq','tick','kind','payload','evidenceId'];
@@ -46,6 +48,7 @@ const fields={
  'player-trade':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  'player-sale':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  'player-provisions':['heroId','grain','water'],
+ 'player-market-arrival':['heroId','fromId','toId'],
  dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
  arrive:['shipmentId'],
  delay:['shipmentId','minutes'],
@@ -83,6 +86,18 @@ function replay(s){
     sh.remaining-=q;sh.lost+=q;
     if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;}
    }
+  }else if(e.kind==='player-market-arrival'){
+   const capital=account(rows,'market:val'),villa=villageMarket.placeId;
+   if(!player||player.id!==p.heroId||player.placeId!==p.fromId||!((p.fromId===capital.placeId&&p.toId===villa)||(p.fromId===villa&&p.toId===capital.placeId)))fail('llegada económica incompatible');
+   if(!rows.has(villageMarket.id)){
+    if(p.toId!==villa)fail('mercado de villa no habilitado');
+    // Editorial subdivision of already accounted regional stock; no freight or currency minted.
+    const stock=Object.fromEntries(commodities.map(c=>[c.id,Math.min(8,Math.floor(capital.stock[c.id]/4))]));
+    const copper=Math.min(200,Math.floor(capital.copper/4));
+    for(const [g,n] of Object.entries(stock))change(capital,g,-n);
+    cash(capital,-copper);rows.set(villageMarket.id,{...villageMarket,stock,copper});
+   }
+   player.placeId=p.toId;player.regionId=capital.regionId;
   }else if(e.kind==='player-provisions'){
    if(!player||player.id!==p.heroId||!int(p.grain,1,20)||!int(p.water,1,20)||player.stock.grain<p.grain||player.stock.water<p.water)fail('provisiones del héroe sin respaldo');
    change(player,'grain',-p.grain);change(player,'water',-p.water);
@@ -106,7 +121,7 @@ function replay(s){
    change(player,g,-q);change(buyer,g,q);cash(buyer,-total);cash(player,total);
   }else if(e.kind==='produce'){
    const a=account(rows,p.accountId),cap=regionalCaps[a.regionId]?.[g],k=a.regionId+'|'+g+'|'+Math.floor(e.tick/DAY);
-   if(a.kind!=='market'||!cap||(produced.get(k)??0)+q>cap)fail('producción regional no autorizada o excedida');
+   if(a.kind!=='market'||!accounts.has(a.id)||!cap||(produced.get(k)??0)+q>cap)fail('producción regional no autorizada o excedida');
    change(a,g,q);produced.set(k,(produced.get(k)??0)+q);
   }else if(e.kind==='consume'){
    const a=account(rows,p.accountId),actual=Math.min(a.stock[g],q);

@@ -2,7 +2,7 @@
 // Not connected to live play. Verified consumption and production must come from the world arbiter.
 // No speculative demand events: only actual consumption, shortages and completed purchases.
 import {castCanon} from './world-cast.mjs';
-import {commodities,economicAccounts,economicStockLimit,createEconomy,economyView,appendEconomicEvent} from './world-economy.mjs';
+import {commodities,economicAccounts,villageMarket,economicStockLimit,createEconomy,economyView,appendEconomicEvent} from './world-economy.mjs';
 const fail=m=>{throw Error('Dynamic markets: '+m)};
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -12,7 +12,7 @@ const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
 const MAX=1000000000,DAY=1440;
 const goods=new Map(commodities.map(g=>[g.id,g]));
 const markets=economicAccounts.filter(a=>a.kind==='market');
-const marketById=new Map(markets.map(a=>[a.id,a]));
+const marketById=new Map([...markets,villageMarket].map(a=>[a.id,a]));
 const accounts=new Map(economicAccounts.map(a=>[a.id,a]));
 const target=40;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -22,7 +22,8 @@ const keys=['id','seq','tick','kind','payload','evidenceId'];
 function quote(economy,marketId,commodityId,tick,view){
  const market=marketById.get(marketId),good=goods.get(commodityId);
  if(!market||!good)fail('mercado o mercancía desconocidos');
- const v=view??economyView(economy,tick),account=v.accounts.find(a=>a.id===marketId),stock=account.stock[commodityId];
+ const v=view??economyView(economy,tick),account=v.accounts.find(a=>a.id===marketId);
+ if(!account)fail('mercado aún no habilitado');const stock=account.stock[commodityId];
  const recent=economy.events.filter(e=>e.tick>tick-7*DAY&&e.tick<=tick&&e.payload.commodityId===commodityId);
  let demand=0;
  for(const e of recent){
@@ -34,7 +35,7 @@ function quote(economy,marketId,commodityId,tick,view){
  const inventoryFactor=clamp(200-Math.floor(stock*100/target),50,300);
  // Stock zero remains a quote, not an offer: no purchase can settle without goods.
  const unitCopper=Math.max(1,Math.ceil(good.baseCopper*clamp(inventoryFactor+pressure,50,400)/100));
- // Conservative liquidation policy for the single local market.
+ // Conservative liquidation policy across candidate markets; merchant arbitrage is not yet enabled.
  const sellUnitCopper=Math.min(Math.ceil(good.baseCopper/2)-1,Math.max(1,Math.floor(unitCopper*60/100)));
  const saleCapacity=Math.max(0,Math.min(economicStockLimit-stock,Math.floor(account.copper/sellUnitCopper)));
  return {marketId,commodityId,tick,stock,demand,unitCopper,available:stock>0,sellUnitCopper,saleCapacity};
@@ -80,6 +81,9 @@ function applyMarketEvent(r,e){
    if(q.sellUnitCopper<p.minUnitCopper||q.saleCapacity<p.quantity)fail('recompra no disponible');
    kind='player-sale';payload={sellerId:p.heroId,buyerId:p.marketId,placeId:p.placeId,commodityId:p.commodityId,quantity:p.quantity,unitCopper:q.sellUnitCopper};
    receipts.push({eventId:e.id,evidenceId:e.evidenceId,tick:e.tick,...payload,totalCopper:p.quantity*q.sellUnitCopper});
+  }else if(e.kind==='player-market-arrival'){
+   if(!exact(e.payload,['heroId','fromId','toId']))fail('llegada económica inválida');
+   kind='player-market-arrival';payload=e.payload;
   }else if(e.kind==='player-provisions'){
    const p=e.payload;
    if(!exact(p,['heroId','grain','water']))fail('consumo del héroe inválido');
@@ -103,7 +107,7 @@ export function marketQuote(s,marketId,commodityId,tick){
 export function dynamicMarketView(s,tick){
  const {economy,last,receipts}=replay(s);if(!int(tick,last,MAX))fail('reloj inválido');
  const v=economyView(economy,tick);
- return freeze({tick,economy:v,quotes:markets.flatMap(m=>commodities.map(g=>quote(economy,m.id,g.id,tick,v))),receipts});
+ return freeze({tick,economy:v,quotes:v.accounts.filter(a=>a.kind==='market').flatMap(m=>commodities.map(g=>quote(economy,m.id,g.id,tick,v))),receipts});
 }
 export function appendMarketEvent(s,e,expectedRevision){
  const r=replay(s);if(!exact(e,keys))fail('campos de evento');

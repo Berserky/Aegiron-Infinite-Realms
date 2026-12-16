@@ -1,10 +1,8 @@
 // W08.5 candidate: one public command boundary for the canonical preview only.
 // No UI activation, narrative authority, pilot save migration or new effects.
-import {economicAccounts} from './world-economy.mjs';
-import {inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayWalletView,gameplayTravelView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
+import {inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayMarketAccess,gameplayWalletView,gameplayTravelView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
 const exact=(o,keys)=>!!o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
-const markets=new Set(economicAccounts.filter(a=>a.kind==='market').map(a=>a.placeId));
 const time=[['wait-quarter',15],['wait-hour',60],['rest-time',480]];
 async function token(raw){
  return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -12,7 +10,8 @@ async function token(raw){
 function project(s,identity,snapshot){
  const scene=gameplaySessionView(s,identity);
  const options=time.filter(([,minutes])=>scene.remainingMinutes>=minutes).map(([kind,minutes])=>({kind,minutes}));
- const market=markets.has(scene.location.id)?gameplayMarketView(s,identity):null;
+ const access=gameplayMarketAccess(s,identity),market=access.available?gameplayMarketView(s,identity):null;
+ if(access.canAccess)options.push({kind:'market-access',minutes:15});
  const local=gameplayInstitutionView(s,identity),dialogue=gameplayDialogueView(s,identity),travel=gameplayTravelView(s,identity);
  const wallet=market?.wallet??(travel.routes.length?gameplayWalletView(s,identity):null);
  for(const r of travel.routes)if(r.available)options.push({kind:'travel',connectionId:r.connectionId,toId:r.toId,minutes:r.minutes});
@@ -37,6 +36,7 @@ export async function gameplayControllerView(storage,identity){
 function resolve(a,options){
  if(!a||typeof a.kind!=='string')return null;
  if(time.some(([kind])=>kind===a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {kind:a.kind};
+ if(a.kind==='market-access'&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
  if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a,kind:'travel-funded'};
  if(a.kind==='talk'&&exact(a,['kind','npcId'])&&options.some(o=>o.kind==='talk'&&o.npcId===a.npcId))return {kind:'resolved-dialogue',npcId:a.npcId};
  if(a.kind==='dialogue-choice'&&exact(a,['kind','npcId','choiceId'])&&options.some(o=>o.kind===a.kind&&o.npcId===a.npcId&&o.choiceId===a.choiceId))return {...a};
