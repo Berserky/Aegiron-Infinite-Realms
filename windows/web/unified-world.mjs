@@ -2,6 +2,7 @@
 // Experimental composition; no production save, background execution or narrator authority.
 // Cross-domain consequences must be explicitly implemented, not inferred by the coordinator.
 import {castCanon} from './world-cast.mjs';
+import {buildChronicle,npcChronicle} from './world-chronicles.mjs';
 import {deriveAuditNotice,deriveRegionalPriorities,regionalShortageSignal} from './world-consequences.mjs';
 import {createLivingSimulation,emptyLivingFrame,livingSimulationView} from './living-simulation.mjs';
 import {createEconomicSimulation,emptyEconomicDay,economicSimulationView} from './economic-simulation.mjs';
@@ -64,13 +65,14 @@ function compose(s){
  const l=livingSimulationView({...living,revision:hours.length,frames:hours});
  const consequences={notices,priorities:deriveRegionalPriorities(e.days.at(-1),f),npcInitiatives:l.consequenceActions};
  if(l.tick!==tick||e.tick!==tick||f.tick!==tick)fail('relojes divergentes');
- return freeze({campaignId:s.campaignId,heroId:s.heroId,tick,revision:s.revision,living:l,economy:e,institutions:f,consequences});
+ return freeze({campaignId:s.campaignId,heroId:s.heroId,tick,revision:s.revision,living:l,economy:e,institutions:f,consequences,chronicle:buildChronicle(s,e,f,consequences)});
 }
 export function createUnifiedWorld(campaignId,heroId,startTick=0){
  const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,heroId,startTick,revision:0,days:[]};compose(s);return freeze(s);
 }
 export function restoreUnifiedWorld(s){compose(s);return freeze(clone(s))}
 export function unifiedWorldView(s){return compose(s)}
+export function unifiedNpcChronicle(s,npcId,options){return npcChronicle(compose(s).chronicle,npcId,options)}
 export function advanceUnifiedWorld(s,days,expectedRevision){
  envelope(s);
  if(expectedRevision!==s.revision||!Array.isArray(days)||days.length<1||days.length>unifiedWorldLimits.batchDays||s.revision+days.length>MAX_DAYS)fail('límite o revisión');

@@ -691,3 +691,43 @@ test('W08.2 derived consequences are replayable from the world journal, not sepa
  assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(a)))).consequences,unifiedWorldView(a).consequences);
  assert.equal(a.days[1].npcHours.length,0);
 });
+
+import {unifiedNpcChronicle} from './unified-world.mjs';
+test('W08.3 verified shortage facts precede scoped notices and unresolved initiatives',()=>{
+ const s=uwStep(uwStart(),[uwShortageDay(),emptyWorldDay(2880)]),v=unifiedWorldView(s);
+ const fact=v.chronicle.find(r=>r.id==='supply:region:val:1440'),notice=v.chronicle.find(r=>r.id==='notice:npc:maela:2160'),intent=v.chronicle.find(r=>r.id==='initiative:npc:maela:2160');
+ assert.equal(fact.status,'occurred');assert.equal(notice.causes[0],fact.id);assert.equal(intent.causes[0],notice.id);assert.equal(intent.status,'proposed');
+ assert.ok(v.chronicle.every((r,i)=>i===0||r.tick>=v.chronicle[i-1].tick));
+ assert.equal(new Set(v.chronicle.map(r=>r.id)).size,v.chronicle.length);
+});
+test('W08.3 NPC memory is scoped to received reports and never exposes internal causal IDs',()=>{
+ const s=uwStep(uwStart(),[uwShortageDay(),emptyWorldDay(2880)]),a=unifiedNpcChronicle(s,'npc:maela'),b=unifiedNpcChronicle(s,'npc:sira');
+ assert.ok(a.some(r=>r.kind==='audit-report-received'&&r.details.unmet===3));assert.ok(a.every(r=>!Object.hasOwn(r,'causes')&&!Object.hasOwn(r,'knownBy')));
+ assert.equal(b.length,0);assert.equal(unifiedNpcChronicle(s,'npc:maela',{until:1440}).length,0);assert.throws(()=>unifiedNpcChronicle(s,'npc:fake'));
+});
+test('W08.3 social memory remains with the recorded observer, not the entire population',()=>{
+ const d=emptyWorldDay(1440);d.npcHours=[{tick:720,signals:[],notices:[],social:[{observerId:'npc:elian',subjectId:'npc:sira',kind:'betrayal',evidenceId:'verified:private'}]}];
+ const s=uwStep(uwStart(),[d]),v=unifiedWorldView(s);
+ assert.equal(v.chronicle.find(r=>r.id==='social:verified:private').regionId,null);
+ assert.equal(unifiedNpcChronicle(s,'npc:elian')[0].kind,'betrayal');assert.equal(unifiedNpcChronicle(s,'npc:elian')[0].details.subjectId,'npc:sira');assert.equal(unifiedNpcChronicle(s,'npc:sira').length,0);
+});
+test('W08.3 freight and institutional history record actions, not future outcomes',()=>{
+ const d=uwShortageDay();d.institutions=[{kind:'reform',payload:{factionId:'faction:org-puentes',objective:'Cuidar los refugios',procedure:'verified-charter-amendment'},evidenceId:'verified:reform'}];
+ const v=unifiedWorldView(uwStep(uwStart(),[d]));
+ assert.equal(v.chronicle.filter(r=>r.category==='freight'&&r.kind==='dispatch').length,2);
+ assert.equal(v.chronicle.filter(r=>r.kind==='arrive').length,0);assert.equal(v.chronicle.find(r=>r.id==='institution:verified:reform').status,'occurred');
+ assert.equal(v.chronicle.find(r=>r.category==='priority').status,'proposed');
+});
+test('W08.3 chronicle replay preserves identity and does not mutate previous snapshots',()=>{
+ const s=uwStart(),a=uwStep(s,[uwShortageDay()]),b=uwStep(a,[emptyWorldDay(2880)]),av=unifiedWorldView(a),bv=unifiedWorldView(b);
+ assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(b)))).chronicle,bv.chronicle);
+ for(const r of av.chronicle)assert.deepEqual(bv.chronicle.find(x=>x.id===r.id),r);
+ assert.equal(unifiedWorldView(s).chronicle.length,0);assert.ok(Object.isFrozen(bv.chronicle));assert.ok(Object.isFrozen(bv.chronicle[0].details));
+});
+
+test('W08.3 later institutional closure never rewrites earlier priorities',()=>{
+ const d=emptyWorldDay(2880);d.institutions=[{kind:'collapse',payload:{factionId:'faction:gov-val',procedure:'verified-institutional-failure',reason:'Cierre institucional documentado'},evidenceId:'verified:later-closure'}];
+ const s=uwStep(uwStart(),[uwShortageDay(),d]),v=unifiedWorldView(s);
+ assert.equal(v.chronicle.find(r=>r.id==='priority:supply:region:val:1440').details.assignment,'proposed');
+ assert.equal(v.chronicle.find(r=>r.id==='priority:supply:region:val:2880').details.assignment,'unassigned');
+});
