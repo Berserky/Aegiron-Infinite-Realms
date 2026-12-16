@@ -20,6 +20,8 @@ function render(v){
  const dialogue=$('dialogue-options');dialogue.replaceChildren();
  const choices=v.options.filter(o=>o.kind==='dialogue-choice');
  if(choices.length){dialogue.append(el('h3','Maela Vard — Elige tu intención'));const actions=el('div');actions.className='actions';for(const o of choices){const b=button(o.label,()=>act({kind:o.kind,npcId:o.npcId,choiceId:o.choiceId},v));b.dataset.choice=o.choiceId;actions.append(b)}dialogue.append(actions)}else dialogue.append(el('p','No hay nuevas opciones de diálogo en este momento.'));
+ const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'}};
+ list('social-commitments',v.commitments.map(c=>commitmentLabels[c.kind][c.status]),'Sin compromisos documentados.');
  $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p','Maela Vard: '+x.reply));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
  list('inventory',Object.entries(v.market.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
  $('time-actions').replaceChildren(...v.options.filter(o=>['wait-quarter','wait-hour','rest-time'].includes(o.kind)).map(o=>button(o.label,()=>act({kind:o.kind},v))));

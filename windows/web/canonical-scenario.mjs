@@ -34,7 +34,7 @@ export async function canonicalScenarioView(storage,identity){
  if(v.scene.location.id!==placeId)return {status:'incompatible'};
  // A local candidate may be used by the future candidate UI. The atlas remains planned.
  // Only structured Maela dialogue is authorized; generic talk remains excluded.
- return {status:'ready',view:freeze({mode:'canonical-candidate',scenario:canonicalScenario,snapshot:v.snapshot,scene:v.scene,market:v.market,institutions:v.institutions,dialogue:v.dialogue,options:v.options.filter(allowed).map(o=>({...o,label:o.kind==='dialogue-choice'?o.label:labels[o.kind]}))})};
+ return {status:'ready',view:freeze({mode:'canonical-candidate',scenario:canonicalScenario,snapshot:v.snapshot,scene:v.scene,market:v.market,institutions:v.institutions,dialogue:v.dialogue,commitments:v.commitments,options:v.options.filter(allowed).map(o=>({...o,label:o.kind==='dialogue-choice'?o.label:labels[o.kind]}))})};
 }
 export async function executeCanonicalScenario(storage,identity,command){
  canonicalScenarioStorageKey(identity);

@@ -40,17 +40,39 @@ const maelaChoices=freeze([
  {choiceId:'ask-proof',label:'Preguntar qué pruebas admite'},
  {choiceId:'demand-falsification',label:'Pedir que falsee las cuentas'},
  {choiceId:'threaten',label:'Amenazarla para que altere los registros'},
- {choiceId:'apologize',label:'Disculparse por la amenaza'}
+ {choiceId:'apologize',label:'Disculparse por la amenaza'},
+ {choiceId:'pledge-receipt',label:'Comprometerse a traer un recibo nuevo del mercado'},
+ {choiceId:'submit-receipt',label:'Presentar el recibo de la compra comprometida'},
+ {choiceId:'file-retraction',label:'Registrar por escrito la retirada de la amenaza'},
+ {choiceId:'review-retraction',label:'Solicitar la revisión de la retractación registrada'}
 ]);
-function dialogueChoices(history,relation){
- const used=new Set(history.map(x=>x.choiceId));
- return maelaChoices.filter(x=>!used.has(x.choiceId)&&(x.choiceId!=='apologize'||used.has('threaten')&&relation.unresolvedHarm>0));
+// The proof is chosen from earlier journal purchases, never from the caller.
+// Each purchase is independently settled by W07 before the entire candidate journal can commit.
+function promisedReceipt(history,purchases,tick){
+ const pledge=history.find(x=>x.choiceId==='pledge-receipt');
+ return pledge?purchases.find(p=>p.tick>pledge.tick&&p.tick<=tick&&p.payload.placeId===vado):undefined;
 }
-function resolveDialogue(a,history,relation){
- const choice=dialogueChoices(history,relation).find(x=>x.choiceId===a.choiceId);
+function dialogueChoices(history,relation,purchases,tick){
+ const used=new Set(history.map(x=>x.choiceId)),guarded=visitorSocialBoundary(relation);
+ const informed=history.some(x=>x.choiceId==='ask-proof'&&x.reply.startsWith('Fechas, cantidades'));
+ const retraction=history.find(x=>x.choiceId==='file-retraction');
+ return maelaChoices.filter(x=>{
+  if(used.has(x.choiceId))return false;
+  switch(x.choiceId){
+  case 'apologize':return used.has('threaten')&&relation.unresolvedHarm>0;
+  case 'pledge-receipt':return informed&&!guarded;
+  case 'submit-receipt':return !guarded&&!!promisedReceipt(history,purchases,tick);
+  case 'file-retraction':return used.has('threaten')&&used.has('apologize')&&relation.unresolvedHarm>0;
+  case 'review-retraction':return !!retraction&&relation.unresolvedHarm>0&&Math.floor(tick/DAY)>Math.floor(retraction.tick/DAY);
+  default:return true;
+  }
+ });
+}
+function resolveDialogue(a,history,relation,purchases,tick){
+ const choice=dialogueChoices(history,relation,purchases,tick).find(x=>x.choiceId===a.choiceId);
  if(!choice)fail('elección de diálogo incompatible o repetida');
  const guarded=visitorSocialBoundary(relation);
- let reply,outcome=null;
+ let reply,outcome=null,proofId=null;
  switch(a.choiceId){
  case 'ask-records': {
   if(guarded){reply='No discutiré registros con quien me amenaza. Retírate.';break}
@@ -64,9 +86,25 @@ function resolveDialogue(a,history,relation){
  case 'demand-falsification': reply='No. Mi firma no está en venta. Si quieres impugnar un tributo, trae pruebas.';break;
  case 'threaten': reply='He oído tu amenaza. No falsificaré nada. No confundas mi paciencia con sumisión.';outcome='threat';break;
  case 'apologize': reply='He oído tu disculpa. Eso no deshace la amenaza ni recupera mi confianza.';outcome='apology';break;
+ case 'pledge-receipt': reply='Trae un recibo de una compra que hagas después de este compromiso. Compararé el registro del mercado. No te prometo ningún pago.';break;
+ case 'submit-receipt': {
+  const receipt=promisedReceipt(history,purchases,tick);
+  if(!receipt)fail('recibo comprometido ausente');
+  const good=commodities.find(g=>g.id===receipt.payload.commodityId);
+  if(!good)fail('mercancía incompatible');
+  reply='El registro coincide: '+receipt.payload.quantity+' de '+good.name+'. Has cumplido tu palabra. Eso es lo que puedo reconocer.';
+  proofId=receipt.evidenceId;outcome='keptPromise';break;
+ }
+ case 'file-retraction': reply='Queda registrada tu retirada escrita de la exigencia y la amenaza. Hoy no la resolveré. Vuelve otro día; no confundas un escrito con mi perdón.';break;
+ case 'review-retraction': {
+  const record=history.find(x=>x.choiceId==='file-retraction');
+  if(!record)fail('retractación ausente');
+  proofId=record.recordId;
+  reply='He revisado la retirada registrada. Doy por reparado ese agravio, no por recuperada mi confianza. Lo que hiciste sigue constando.';outcome='restitution';break;
+ }
  default: fail('intención desconocida');
  }
- return {choiceId:choice.choiceId,label:choice.label,reply,outcome};
+ return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
 function actionMinutes(a,placeId,tick){
  if(!a||!Object.hasOwn(durations,a.kind))fail('acción inválida');
@@ -96,9 +134,10 @@ function replayFacts(s,expected){
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
   }else if(a.kind==='dialogue-choice'){
    const prior=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
-   const result=resolveDialogue(a,dialogue,relationshipView(prior,a.npcId,s.heroId));
-   dialogue.push({npcId:a.npcId,tick,choiceId:result.choiceId,label:result.label,reply:result.reply});
-   if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
+   const result=resolveDialogue(a,dialogue,relationshipView(prior,a.npcId,s.heroId),purchases,tick-15);
+   const recordId='verified:gameplay-action:'+(i+1);
+   dialogue.push({npcId:a.npcId,tick,choiceId:result.choiceId,label:result.label,reply:result.reply,recordId});
+   if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:result.proofId?'verified:gameplay-social:'+(i+1)+':source:'+result.proofId.split(':').at(-1):recordId});
   }else if(a.kind==='market-buy'){
    purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
   }else if(Object.hasOwn(membershipActions,a.kind)){
@@ -191,8 +230,14 @@ export function gameplaySessionView(s,expected){
 // Player projection contains only heard exchanges and available intentions, not private context.
 export function gameplayDialogueView(s,expected){
  const facts=replayFacts(s,expected),available=s.locationId===vado&&MAX-facts.tick>=15&&present(s.locationId,facts.tick).some(n=>n.id===maela);
- const options=available?dialogueChoices(facts.dialogue,relationshipView(facts.continuity,maela,s.heroId)).map(x=>({kind:'dialogue-choice',npcId:maela,...x,minutes:15})):[];
- return freeze({options,history:facts.dialogue.map(x=>({...x}))});
+ const options=available?dialogueChoices(facts.dialogue,relationshipView(facts.continuity,maela,s.heroId),facts.purchases,facts.tick).map(x=>({kind:'dialogue-choice',npcId:maela,...x,minutes:15})):[];
+ // Only the player's own documented commitments and spoken exchanges leave the engine.
+ const used=new Set(facts.dialogue.map(x=>x.choiceId)),pledge=facts.dialogue.find(x=>x.choiceId==='pledge-receipt');
+ const retraction=facts.dialogue.find(x=>x.choiceId==='file-retraction');
+ const commitments=[];
+ if(pledge)commitments.push({kind:'receipt',status:used.has('submit-receipt')?'fulfilled':promisedReceipt(facts.dialogue,facts.purchases,facts.tick)?'ready':'awaiting-purchase'});
+ if(retraction)commitments.push({kind:'retraction',status:used.has('review-retraction')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(retraction.tick/DAY)?'ready':'awaiting-review'});
+ return freeze({options,history:facts.dialogue.map(({recordId,...x})=>x),commitments});
 }
 // Internal dialogue packet for a currently available individual, never a global player-facing feed.
 export function gameplaySocialContext(s,expected,npcId){

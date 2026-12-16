@@ -41,6 +41,14 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await second.locator('[data-choice="ask-proof"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='10');
  assert.match(await second.locator('#dialogue-history').innerText(),/No te debo una audiencia/);
  await second.reload();await second.locator('#game').waitFor({state:'visible'});assert.equal(await second.locator('#revision').innerText(),'10');assert.match(await second.locator('#dialogue-history').innerText(),/no deshace la amenaza/);assert.equal(await second.locator('[data-choice="apologize"]').count(),0);
+ await second.locator('[data-choice="file-retraction"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='11');
+ assert.match(await second.locator('#social-commitments').innerText(),/espera al día siguiente/);
+ assert.equal(await second.locator('[data-choice="review-retraction"]').count(),0);
+ for(let i=0;i<3;i++){await second.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();await second.waitForFunction(r=>document.getElementById('revision').textContent===String(r),12+i)}
+ await second.locator('[data-choice="review-retraction"]').click();await second.waitForFunction(()=>document.getElementById('revision').textContent==='15');
+ assert.match(await second.locator('#social-commitments').innerText(),/Retractación revisada/);
+ assert.match(await second.locator('#dialogue-history').innerText(),/no por recuperada mi confianza/);
+ await second.reload();await second.locator('#game').waitFor({state:'visible'});assert.equal(await second.locator('#revision').innerText(),'15');assert.match(await second.locator('#social-commitments').innerText(),/Retractación revisada/);
  await second.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

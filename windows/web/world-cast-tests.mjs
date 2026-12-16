@@ -1373,3 +1373,87 @@ test('W08.5 dialogue: social facts reach unified world once, ordinary conversati
  assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:taren').trust,0);
  assert.ok(v.chronicle.filter(x=>x.category==='social').every(x=>x.knownBy.length===1&&x.knownBy[0]==='npc:maela'));
 });
+
+
+// W08.5 increment 11: documentary evidence is derived from settled journal actions.
+async function socialReceiptBuy(storage){
+ const v=await candidateView(storage),q=v.options.find(x=>x.kind==='market-buy'&&x.commodityId==='grain');
+ return executeCanonicalScenario(storage,usIdentity,controllerCommand(v,buyGrain(1,q.unitCopper)));
+}
+async function maelaPledge(){
+ const s=await maelaCampaign();
+ for(const id of ['ask-proof','pledge-receipt'])assert.equal((await dialogueStep(s,maelaIntent(id))).status,'committed');
+ return s;
+}
+async function maelaRetraction(){
+ const s=await maelaCampaign();
+ for(const id of ['threaten','apologize','file-retraction'])assert.equal((await dialogueStep(s,maelaIntent(id))).status,'committed');
+ return s;
+}
+async function maelaNextDay(s){for(let i=0;i<3;i++)assert.equal((await dialogueStep(s,{kind:'rest-time'})).status,'committed')}
+async function maelaSocial(s){const r=await inspectGameplaySession(await s.read(),usIdentity);assert.equal(r.status,'ready');return gameplaySocialContext(r.session,usIdentity,'npc:maela')}
+test('W08.5 verified social: earlier receipts, unsupported claims and pledging alone cannot grant trust',async()=>{
+ const s=await maelaCampaign();assert.equal((await socialReceiptBuy(s)).status,'committed');
+ assert.equal((await dialogueStep(s,maelaIntent('pledge-receipt'))).status,'rejected');
+ await dialogueStep(s,maelaIntent('ask-proof'));await dialogueStep(s,maelaIntent('pledge-receipt'));
+ const v=await candidateView(s),raw=await s.read();assert.deepEqual(v.commitments,[{kind:'receipt',status:'awaiting-purchase'}]);assert.equal((await maelaSocial(s)).relationship.trust,0);
+ for(const a of [maelaIntent('submit-receipt'),{...maelaIntent('submit-receipt'),evidenceId:'fake'},{kind:'resolved-social',npcId:'npc:maela',outcome:'keptPromise'}])assert.equal((await dialogueStep(s,a)).status,'rejected');
+ await assert.rejects(commitGameplaySession(s,usIdentity,maelaIntent('submit-receipt'),v.scene.revision),/incompatible/);
+ assert.equal(await s.read(),raw);
+});
+test('W08.5 verified social: only a new settled purchase permits one promise completion with no currency reward',async()=>{
+ const s=await maelaPledge(),before=await candidateView(s);
+ await assert.rejects(commitGameplaySession(s,usIdentity,buyGrain(1,1),before.scene.revision));assert.deepEqual(await candidateView(s),before);
+ assert.equal((await socialReceiptBuy(s)).status,'committed');const purchased=await candidateView(s);
+ assert.equal(purchased.market.wallet.stock.grain,1);assert.equal(purchased.market.wallet.copper,96);assert.equal(purchased.commitments[0].status,'ready');
+ assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'committed');
+ const v=await candidateView(s),c=await maelaSocial(s);
+ assert.deepEqual(v.market.wallet,purchased.market.wallet);assert.equal(v.commitments[0].status,'fulfilled');assert.equal(c.relationship.trust,15);assert.equal(c.relationship.affinity,8);assert.deepEqual(c.memory.map(x=>x.kind),['keptPromise']);
+ const raw=await s.read();assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'rejected');assert.equal((await dialogueStep(s,maelaIntent('pledge-receipt'))).status,'rejected');assert.equal(await s.read(),raw);
+});
+test('W08.5 verified social: threat and apology do not repair harm; written withdrawal needs a later review',async()=>{
+ const s=await maelaCampaign();assert.equal((await dialogueStep(s,maelaIntent('file-retraction'))).status,'rejected');
+ await dialogueStep(s,maelaIntent('threaten'));assert.equal((await dialogueStep(s,maelaIntent('file-retraction'))).status,'rejected');
+ await dialogueStep(s,maelaIntent('apologize'));assert.equal((await dialogueStep(s,maelaIntent('file-retraction'))).status,'committed');
+ let v=await candidateView(s),raw=await s.read();assert.equal(v.commitments[0].status,'awaiting-review');assert.equal((await maelaSocial(s)).relationship.unresolvedHarm,1);
+ assert.equal((await dialogueStep(s,maelaIntent('review-retraction'))).status,'rejected');assert.equal(await s.read(),raw);
+ await maelaNextDay(s);v=await candidateView(s);assert.equal(v.commitments[0].status,'ready');assert.equal((await maelaSocial(s)).relationship.unresolvedHarm,1);
+ assert.equal((await dialogueStep(s,maelaIntent('review-retraction'))).status,'committed');
+ const c=await maelaSocial(s);assert.equal(c.relationship.unresolvedHarm,0);assert.equal(c.relationship.trust,-2);assert.equal(c.relationship.fear,20);assert.notEqual(c.relationship.stance,'friendly');
+ assert.equal((await candidateView(s)).commitments[0].status,'reviewed');assert.equal((await dialogueStep(s,maelaIntent('review-retraction'))).status,'rejected');
+});
+test('W08.5 verified social: guarded Maela will not accept a receipt while the prior threat remains unresolved',async()=>{
+ const s=await maelaPledge();await socialReceiptBuy(s);await dialogueStep(s,maelaIntent('threaten'));await dialogueStep(s,maelaIntent('apologize'));
+ assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'rejected');assert.equal((await maelaSocial(s)).relationship.unresolvedHarm,1);
+ assert.equal((await dialogueStep(s,maelaIntent('file-retraction'))).status,'committed');await maelaNextDay(s);
+ assert.equal((await dialogueStep(s,maelaIntent('review-retraction'))).status,'committed');
+ assert.equal((await dialogueStep(s,maelaIntent('submit-receipt'))).status,'committed');assert.equal((await maelaSocial(s)).relationship.trust,13);
+});
+test('W08.5 verified social: concurrent submission is atomic and transfer and recovery preserve evidence state',async()=>{
+ const s=await maelaPledge();await socialReceiptBuy(s);const v=await candidateView(s),cmd=controllerCommand(v,maelaIntent('submit-receipt'));
+ const rr=await Promise.all([executeCanonicalScenario(s,usIdentity,cmd),executeCanonicalScenario(s,usIdentity,cmd)]);
+ assert.deepEqual(rr.map(r=>r.status).sort(),['committed','conflict']);
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');assert.deepEqual(await candidateView(target),await candidateView(s));
+ const slots=JSON.parse(await target.read());slots.primary='bad';target.replace(JSON.stringify(slots));const rec=await canonicalArchiveInfo(await target.read(),usIdentity);
+ assert.equal((await recoverCanonicalCampaign(target,usIdentity,rec.revision,rec.token)).status,'committed');assert.equal((await candidateView(target)).commitments[0].status,'ready');assert.equal((await maelaSocial(target)).relationship.trust,0);
+ assert.equal((await dialogueStep(target,maelaIntent('submit-receipt'))).status,'committed');assert.equal((await maelaSocial(target)).relationship.trust,15);
+});
+test('W08.5 verified social: prior-day evidence reaches the unified world once, not a second authority',async()=>{
+ const s=await maelaRetraction();await maelaNextDay(s);await dialogueStep(s,maelaIntent('review-retraction'));await maelaNextDay(s);
+ const r=await inspectGameplaySession(await s.read(),usIdentity),w=gameplayConfirmedWorld(r.session,usIdentity),v=unifiedWorldView(w);
+ assert.equal(w.revision,2);assert.equal(v.chronicle.filter(x=>x.category==='social').length,3);
+ const rel=v.living.heroRelationships.find(x=>x.observerId==='npc:maela');assert.equal(rel.unresolvedHarm,0);assert.equal(rel.trust,-2);
+ assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:taren').trust,0);
+});
+
+test('W08.5 verified social: economic receipt and social recognition use distinct proof IDs at daily closure',async()=>{
+ const s=await maelaPledge();await socialReceiptBuy(s);await dialogueStep(s,maelaIntent('submit-receipt'));await maelaNextDay(s);
+ const r=await inspectGameplaySession(await s.read(),usIdentity);assert.equal(r.status,'ready');
+ const w=gameplayConfirmedWorld(r.session,usIdentity),v=unifiedWorldView(w);
+ assert.equal(w.revision,1);
+ const social=v.chronicle.filter(x=>x.category==='social'),commerce=v.chronicle.filter(x=>x.category==='commerce'&&x.kind==='player-purchase');
+ assert.equal(social.length,1);assert.equal(commerce.length,1);assert.notEqual(social[0].id,commerce[0].id);
+ assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:maela').trust,15);
+ assert.equal((await candidateView(s)).commitments[0].status,'fulfilled');
+});
