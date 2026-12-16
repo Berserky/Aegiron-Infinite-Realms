@@ -427,3 +427,42 @@ test('W06.4 replay, campaign isolation and duplicate evidence protection preserv
  assert.throws(()=>evoStep(n,'collapse',{factionId:founding.factionId,procedure:'verified-institutional-failure',reason:'Cierre confirmado'},{evidenceId:e.evidenceId}));
  assert.deepEqual(evoView(restoreFactionEvolution(JSON.parse(JSON.stringify(n)))),evoView(n));assert.equal(evoView(s).institutions.length,19);assert.ok(Object.isFrozen(n.events[0].payload.founders));
 });
+
+import {commodities,economicAccounts,createEconomy,restoreEconomy,economyView,appendEconomicEvent} from './world-economy.mjs';
+const econStart=()=>createEconomy('campaign:economy');
+const econEvent=(s,kind,payload,patch={})=>({id:'econ:'+(s.revision+1),seq:s.revision+1,tick:s.revision+1,kind,payload,evidenceId:'econ-proof:'+(s.revision+1),...patch});
+const econStep=(s,kind,payload,patch)=>appendEconomicEvent(s,econEvent(s,kind,payload,patch),s.revision).nextState;
+const econView=s=>economyView(s,s.events.at(-1)?.tick??0);
+const econAccount=(s,id)=>econView(s).accounts.find(a=>a.id===id);
+test('W07.1 finite opening reserves cover six canonical regions and eight commodities',()=>{
+ const s=econStart(),v=econView(s);assert.equal(commodities.length,8);assert.equal(economicAccounts.length,12);assert.equal(new Set(v.accounts.map(a=>a.regionId)).size,6);assert.equal(v.totalCopper,18000);assert.equal(v.shortages.length,0);
+ assert.ok(v.accounts.every(a=>castCanon.locations.some(p=>p.id===a.placeId)));assert.equal(castCanon.routes.length,0);
+});
+test('W07.1 production follows regional specialization and aggregate daily caps',()=>{
+ let s=econStart(),p={accountId:'market:val',commodityId:'grain',quantity:20};s=econStep(s,'produce',p);assert.equal(econAccount(s,'market:val').stock.grain,80);
+ assert.throws(()=>econStep(s,'produce',{...p,quantity:11}));assert.throws(()=>econStep(s,'produce',{...p,commodityId:'metal'}));assert.throws(()=>econStep(s,'produce',{...p,accountId:'reserve:val'}));
+ s=econStep(s,'produce',{...p,quantity:10});s=econStep(s,'produce',p,{tick:1440});assert.equal(econAccount(s,'market:val').stock.grain,110);
+});
+test('W07.1 local purchases conserve goods and copper and settle both sides atomically',()=>{
+ const s=econStart(),p={sellerId:'market:val',buyerId:'reserve:val',commodityId:'grain',quantity:5,unitCopper:8},n=econStep(s,'trade',p);
+ assert.equal(econAccount(n,p.sellerId).stock.grain,55);assert.equal(econAccount(n,p.buyerId).stock.grain,25);assert.equal(econAccount(n,p.sellerId).copper,2040);assert.equal(econAccount(n,p.buyerId).copper,960);
+ assert.deepEqual(econView(n).totalStock,econView(s).totalStock);assert.equal(econView(n).totalCopper,econView(s).totalCopper);
+ for(const patch of [{quantity:61},{unitCopper:1000},{buyerId:'reserve:khar'},{buyerId:p.sellerId},{quantity:-1},{unitCopper:0}])assert.throws(()=>econStep(s,'trade',{...p,...patch}));
+ assert.equal(econAccount(s,p.sellerId).stock.grain,60);
+});
+test('W07.1 local transfers conserve stock and cannot teleport or create supplies',()=>{
+ const s=econStart(),p={fromId:'market:val',toId:'reserve:val',commodityId:'wood',quantity:10},n=econStep(s,'transfer',p);
+ assert.deepEqual(econView(n).totalStock,econView(s).totalStock);assert.equal(econAccount(n,p.toId).stock.wood,30);
+ assert.throws(()=>econStep(s,'transfer',{...p,toId:'reserve:khar'}));assert.throws(()=>econStep(s,'transfer',{...p,quantity:100}));
+});
+test('W07.1 unmet consumption is recorded as scarcity without negative inventory',()=>{
+ let s=econStart();s=econStep(s,'consume',{accountId:'reserve:val',commodityId:'grain',quantity:25});const v=econView(s);
+ assert.equal(econAccount(s,'reserve:val').stock.grain,0);assert.equal(v.shortages[0].fulfilled,20);assert.equal(v.shortages[0].unmet,5);
+ s=econStep(s,'consume',{accountId:'reserve:val',commodityId:'grain',quantity:3});assert.equal(econView(s).shortages[1].unmet,3);assert.equal(econView(s).totalCopper,18000);
+});
+test('W07.1 replay isolates campaigns and rejects duplicated proof, stale revision and invalid chronology',()=>{
+ const s=econStart(),e=econEvent(s,'produce',{accountId:'market:val',commodityId:'grain',quantity:5}),n=appendEconomicEvent(s,e,0).nextState;
+ assert.equal(appendEconomicEvent(n,e,0).outcome,'duplicate');assert.throws(()=>appendEconomicEvent(n,{...e,payload:{...e.payload,quantity:6}},0));assert.throws(()=>econStep(n,'produce',e.payload,{evidenceId:e.evidenceId}));
+ assert.throws(()=>appendEconomicEvent(n,econEvent(n,'produce',e.payload),0));assert.throws(()=>econStep(n,'produce',e.payload,{tick:0}));
+ assert.deepEqual(econView(restoreEconomy(JSON.parse(JSON.stringify(n)))),econView(n));assert.ok(Object.isFrozen(n.events[0].payload));assert.equal(econAccount(s,'market:val').stock.grain,60);
+});
