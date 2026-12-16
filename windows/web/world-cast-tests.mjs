@@ -600,3 +600,47 @@ test('W07.4 deterministic replay and atomic batches reject stale revisions, skip
  assert.throws(()=>esStep(s,[frames[0],{...frames[1],productionFactors:[{regionId:'region:val',percent:101}]}]));
  assert.throws(()=>esStep(s,esDays(0,8)));assert.equal(s.revision,0);assert.ok(Object.isFrozen(a.frames[0]));
 });
+
+import {createUnifiedWorld,emptyWorldDay,advanceUnifiedWorld,restoreUnifiedWorld,unifiedWorldView,unifiedWorldLimits} from './unified-world.mjs';
+const uwStart=()=>createUnifiedWorld('campaign:unified','hero:berserky');
+const uwStep=(s,days)=>advanceUnifiedWorld(s,days,s.revision);
+test('W08.1 one campaign starts with four NPCs, six economies and nineteen institutions',()=>{
+ const s=uwStart(),v=unifiedWorldView(s);assert.equal(v.tick,0);assert.equal(v.living.people.length,4);assert.equal(v.economy.markets.economy.accounts.length,12);assert.equal(v.institutions.institutions.length,19);
+ assert.equal(v.campaignId,s.campaignId);assert.equal(v.heroId,s.heroId);assert.equal(unifiedWorldLimits.maxDays,14);
+});
+test('W08.1 one day advances all three clocks and leaves the previous snapshot untouched',()=>{
+ const s=uwStart(),n=uwStep(s,[emptyWorldDay(1440)]),v=unifiedWorldView(n);
+ assert.equal(v.living.tick,1440);assert.equal(v.economy.tick,1440);assert.equal(v.institutions.tick,1440);
+ assert.equal(v.economy.days.length,1);assert.equal(v.economy.markets.economy.totalCopper,18000);
+ assert.ok(v.living.people.some(p=>p.agendas.some(g=>g.progress>0)));assert.equal(unifiedWorldView(s).tick,0);
+});
+test('W08.1 sparse hourly inputs, production shocks and lawful institutional proceedings coexist',()=>{
+ const d=emptyWorldDay(1440);
+ d.npcHours=[{tick:720,signals:[{npcId:'npc:maela',tag:'disputed-record'}],notices:[],social:[]}];
+ d.economy.productionFactors=[{regionId:'region:val',percent:0}];
+ d.institutions=[{kind:'reform',payload:{factionId:'faction:org-puentes',objective:'Reparar caminos y refugios seguros',procedure:'verified-charter-amendment'},evidenceId:'verified:charter'}];
+ const v=unifiedWorldView(uwStep(uwStart(),[d]));
+ assert.equal(v.economy.regions.find(r=>r.regionId==='region:val').productionPercent,0);
+ assert.equal(v.institutions.institutions.find(x=>x.id==='faction:org-puentes').charterVersion,2);
+ assert.equal(v.living.people.find(p=>p.npcId==='npc:maela').agendas[0].progress,0);
+});
+test('W08.1 global evidence deduplication rejects one proof reused across domains',()=>{
+ const s=uwStart(),d=emptyWorldDay(1440);
+ d.npcHours=[{tick:720,signals:[],notices:[],social:[{observerId:'npc:elian',subjectId:'npc:sira',kind:'betrayal',evidenceId:'verified:same'}]}];
+ d.institutions=[{kind:'reform',payload:{factionId:'faction:org-puentes',objective:'Cuidar los caminos',procedure:'verified-charter-amendment'},evidenceId:'verified:same'}];
+ assert.throws(()=>uwStep(s,[d]),/evidencia/);assert.equal(s.revision,0);
+});
+test('W08.1 atomic world transactions reject wrong clocks, duplicate hours and invalid domain events',()=>{
+ const s=uwStart(),d=emptyWorldDay(1440);
+ assert.throws(()=>uwStep(s,[emptyWorldDay(2880)]));assert.throws(()=>advanceUnifiedWorld(s,[d],1));
+ assert.throws(()=>uwStep(s,[{...d,economy:emptyEconomicDay(2880)}]));
+ assert.throws(()=>uwStep(s,[{...d,npcHours:[emptyLivingFrame(60),emptyLivingFrame(60)]}]));
+ assert.throws(()=>uwStep(s,[d,{...emptyWorldDay(2880),institutions:[{kind:'reform',payload:{factionId:'faction:fake',objective:'Cuidar caminos',procedure:'verified-charter-amendment'},evidenceId:'verified:bad'}]}]));
+ assert.equal(s.days.length,0);
+});
+test('W08.1 replay from the sole day journal is deterministic and independent across campaigns',()=>{
+ const s=uwStart(),days=[emptyWorldDay(1440),emptyWorldDay(2880)],a=uwStep(s,days),b=uwStep(uwStep(s,days.slice(0,1)),days.slice(1));
+ assert.deepEqual(unifiedWorldView(a),unifiedWorldView(b));
+ assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(a)))),unifiedWorldView(a));
+ assert.ok(Object.isFrozen(a.days[0].economy));assert.equal(unifiedWorldView(createUnifiedWorld('campaign:other','hero:other')).tick,0);
+});

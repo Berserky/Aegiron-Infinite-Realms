@@ -1,0 +1,64 @@
+// W08.1 — one campaign journal and synchronized day boundary.
+// Experimental composition; no production save, background execution or narrator authority.
+// Cross-domain consequences must be explicitly implemented, not inferred by the coordinator.
+import {castCanon} from './world-cast.mjs';
+import {createLivingSimulation,emptyLivingFrame,livingSimulationView} from './living-simulation.mjs';
+import {createEconomicSimulation,emptyEconomicDay,economicSimulationView} from './economic-simulation.mjs';
+import {createFactionEvolution,factionEvolutionView} from './faction-evolution.mjs';
+const fail=m=>{throw Error('Unified world: '+m)};
+const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
+const clone=o=>JSON.parse(JSON.stringify(o));
+const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
+const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
+const DAY=1440,HOUR=60,MAX_DAYS=14;
+const keys=['schemaVersion','canonId','canonVersion','campaignId','heroId','startTick','revision','days'];
+export const unifiedWorldLimits=freeze({maxDays:MAX_DAYS,batchDays:3,hoursPerDay:24});
+export function emptyWorldDay(tick){return {tick,npcHours:[],economy:emptyEconomicDay(tick),institutions:[]}}
+function envelope(s){
+ if(!exact(s,keys)||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!int(s.startTick,0,999970000)||s.startTick%DAY!==0||!Array.isArray(s.days)||s.days.length>MAX_DAYS||s.revision!==s.days.length)fail('historial incompatible');
+}
+function compose(s){
+ envelope(s);
+ const living=createLivingSimulation(s.campaignId,s.heroId,s.startTick),economic=createEconomicSimulation(s.campaignId,s.startTick),factions=createFactionEvolution(s.campaignId,s.startTick);
+ const hours=[],days=[],events=[],proofs=new Set();let tick=s.startTick;
+ function proof(x){
+  if(typeof x!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,85}$/.test(x)||proofs.has(x))fail('evidencia externa inválida o duplicada');
+  proofs.add(x);
+ }
+ for(const d of s.days){
+  if(!exact(d,['tick','npcHours','economy','institutions'])||d.tick!==tick+DAY||!Array.isArray(d.npcHours)||d.npcHours.length>24||!Array.isArray(d.institutions)||d.institutions.length>12||!exact(d.economy,['tick','productionFactors','freight'])||d.economy.tick!==d.tick||!Array.isArray(d.economy.freight))fail('día incompatible');
+  const overrides=new Map();
+  for(const f of d.npcHours){
+   if(!exact(f,['tick','signals','notices','social'])||!int(f.tick,tick+HOUR,d.tick)||f.tick%HOUR!==0||overrides.has(f.tick)||!Array.isArray(f.social))fail('hora incompatible');
+   for(const e of f.social)proof(e?.evidenceId);
+   overrides.set(f.tick,f);
+  }
+  for(let h=tick+HOUR;h<=d.tick;h+=HOUR)hours.push(overrides.get(h)??emptyLivingFrame(h));
+  for(const x of d.economy.freight)proof(x?.evidenceId);
+  days.push(d.economy);
+  // Political proceedings take effect at the close of the game day in recorded order.
+  for(const e of d.institutions){
+   if(!exact(e,['kind','payload','evidenceId']))fail('acto institucional inválido');
+   proof(e.evidenceId);const seq=events.length+1;
+   events.push({id:'unified:institution:'+seq,seq,tick:d.tick,...e});
+  }
+  tick=d.tick;
+ }
+ // Child views replay and validate their own domain rules; only the parent day journal is stored.
+ const l=livingSimulationView({...living,revision:hours.length,frames:hours});
+ const e=economicSimulationView({...economic,revision:days.length,frames:days});
+ const f=factionEvolutionView({...factions,revision:events.length,events},tick);
+ if(l.tick!==tick||e.tick!==tick||f.tick!==tick)fail('relojes divergentes');
+ return freeze({campaignId:s.campaignId,heroId:s.heroId,tick,revision:s.revision,living:l,economy:e,institutions:f});
+}
+export function createUnifiedWorld(campaignId,heroId,startTick=0){
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,heroId,startTick,revision:0,days:[]};compose(s);return freeze(s);
+}
+export function restoreUnifiedWorld(s){compose(s);return freeze(clone(s))}
+export function unifiedWorldView(s){return compose(s)}
+export function advanceUnifiedWorld(s,days,expectedRevision){
+ envelope(s);
+ if(expectedRevision!==s.revision||!Array.isArray(days)||days.length<1||days.length>unifiedWorldLimits.batchDays||s.revision+days.length>MAX_DAYS)fail('límite o revisión');
+ const n={...s,revision:s.revision+days.length,days:[...clone(s.days),...clone(days)]};
+ compose(n);return freeze(n);
+}
