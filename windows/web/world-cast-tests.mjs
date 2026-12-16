@@ -1193,7 +1193,7 @@ test('W08.5 scenario: only an explicit canonical local start is allowed, without
  const raw=await storage.read(),v=await candidateView(storage);
  assert.equal(v.mode,'canonical-candidate');assert.equal(v.scene.location.id,localMarketPlace);
  assert.equal(v.scene.location.availability,'planned');assert.equal(v.scene.playable,false);
- assert.deepEqual(v.scenario.routes,[]);assert.equal(v.scenario.status,'candidate');
+ assert.deepEqual(v.scenario.routes,['connection:val-villa-vado']);assert.equal(v.travel.routes[0].available,false);assert.equal(v.scenario.status,'candidate');
  assert.ok(v.options.some(o=>o.kind==='market-buy'));
  assert.equal((await startCanonicalScenario(storage,usIdentity,canonicalScenario.id)).status,'occupied');
  assert.equal(await storage.read(),raw);
@@ -1221,7 +1221,7 @@ test('W08.5 scenario: a completed purchase and membership request survive a day 
  assert.equal(v.institutions.find(f=>f.id===archiveFaction).membershipStatus,'applicant');
  assert.deepEqual(await candidateView(storage),v);
 });
-test('W08.5 scenario: NPC availability changes; structured dialogue is offered but generic talk and travel stay forbidden',async()=>{
+test('W08.5 scenario: NPC availability changes; structured dialogue is offered but generic talk and unprepared travel stay forbidden',async()=>{
  const storage=await candidateStorage();let v=await candidateView(storage);
  assert.ok(!v.scene.scheduledPeople.some(p=>p.id==='npc:maela'));
  assert.equal((await executeCanonicalScenario(storage,usIdentity,controllerCommand(v,{kind:'rest-time'}))).status,'committed');
@@ -1524,4 +1524,62 @@ test('W08.5 sales: day ordering survives world closure and a sale cannot count a
  assert.equal(w.revision,1);assert.equal(v.chronicle.filter(x=>x.kind==='player-purchase').length,2);assert.equal(v.chronicle.filter(x=>x.kind==='player-sale').length,2);
  assert.equal(v.chronicle.filter(x=>x.category==='social').length,1);assert.equal(v.living.heroRelationships.find(x=>x.observerId==='npc:maela').trust,15);
  assert.equal((await candidateView(s)).market.wallet.stock.grain,0);
+});
+
+ // W08.5 increment 13: one candidate road, no atlas-wide activation or new save schema.
+const travelIntent=toId=>({kind:'travel',connectionId:'connection:val-villa-vado',toId});
+const travelVilla='place:valdoria-villa';
+async function provisionTravel(s){
+ const initial=await candidateView(s),r=initial.travel.routes[0];
+ for(const commodityId of ['grain','water']){
+  const v=await candidateView(s),q=v.options.find(x=>x.kind==='market-buy'&&x.commodityId===commodityId);
+  assert.ok(q&&q.maxQuantity>=r.supplies[commodityId]);
+  assert.equal((await dialogueStep(s,{kind:'market-buy',commodityId,quantity:r.supplies[commodityId],maxUnitCopper:q.unitCopper})).status,'committed');
+ }
+ return candidateView(s);
+}
+test('W08.5 travel: canonical direction, real provisions, exact fields and restricted destinations',async()=>{
+ const s=await candidateStorage(),v=await candidateView(s),raw=await s.read(),r=v.travel.routes[0];
+ const planned=freightPreview(localMarketPlace,travelVilla,{modes:['foot']});
+ assert.equal(r.minutes,planned.durationHours*60);assert.equal(r.distanceKm,planned.distanceKm);assert.equal(r.mode,'foot');
+ assert.equal(r.reason,'supplies');assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'rejected');assert.equal(await s.read(),raw);
+ await assert.rejects(commitGameplaySession(s,usIdentity,travelIntent(travelVilla),0),/provisiones/);assert.equal(await s.read(),raw);
+ const p=await provisionTravel(s),saved=await s.read();
+ assert.ok(p.travel.routes[0].available);
+ for(const a of [{...travelIntent(travelVilla),minutes:1},{...travelIntent(travelVilla),connectionId:'connection:val-vado-sauce'},travelIntent('place:puerto-sauce'),travelIntent(localMarketPlace)])
+  assert.equal((await dialogueStep(s,a)).status,'rejected');
+ assert.equal(await s.read(),saved);
+ // Selling one required unit removes permission; the journal, not a UI flag, authorizes travel.
+ const q=p.options.find(x=>x.kind==='market-sell'&&x.commodityId==='grain');
+ assert.equal((await dialogueStep(s,{kind:'market-sell',commodityId:'grain',quantity:1,minUnitCopper:q.unitCopper})).status,'committed');
+ assert.equal((await candidateView(s)).travel.routes[0].available,false);
+});
+test('W08.5 travel: arrival derives from the journal, closes elapsed days and preserves wallet, history and identity',async()=>{
+ const s=await candidateStorage(),p=await provisionTravel(s),r=p.travel.routes[0];
+ assert.equal((await dialogueStep(s,{kind:'faction-apply',factionId:archiveFaction})).status,'committed');
+ const before=await candidateView(s),cmd=controllerCommand(before,travelIntent(travelVilla));
+ assert.equal((await executeCanonicalScenario(s,usIdentity,cmd)).status,'committed');
+ const after=await candidateView(s);
+ assert.equal(after.scene.originId,localMarketPlace);assert.equal(after.scene.location.id,travelVilla);
+ assert.equal(after.scene.tick,before.scene.tick+r.minutes);assert.equal(after.scene.worldRevision,Math.floor(after.scene.tick/1440));
+ assert.equal(after.market,null);assert.deepEqual(after.wallet,before.wallet);
+ assert.ok(!after.options.some(o=>o.kind==='market-buy'||o.kind==='market-sell'||o.npcId==='npc:maela'));
+ assert.equal(after.travel.history.length,1);assert.equal(after.travel.history[0].departedAt,before.scene.tick);assert.equal(after.travel.history[0].arrivedAt,after.scene.tick);
+ assert.equal((await executeCanonicalScenario(s,usIdentity,cmd)).status,'conflict');
+ const loaded=await inspectGameplaySession(await s.read(),usIdentity);
+ assert.equal(loaded.session.locationId,localMarketPlace);assert.equal(castCanon.routes.length,0);
+ assert.equal((await dialogueStep(s,travelIntent(localMarketPlace))).status,'committed');
+ const returned=await candidateView(s);assert.equal(returned.scene.location.id,localMarketPlace);assert.deepEqual(returned.wallet,before.wallet);
+ assert.equal(returned.travel.history.length,2);assert.equal(returned.institutions.find(x=>x.id===archiveFaction).membershipStatus,'applicant');
+ assert.equal(returned.travel.routes[0].reason,'time-limit');assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'rejected');
+});
+test('W08.5 travel: exported journal replays arrival and explicit recovery restores departure location',async()=>{
+ const s=await candidateStorage();await provisionTravel(s);const before=await candidateView(s);
+ assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'committed');
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
+ const arrived=await candidateView(target);assert.equal(arrived.scene.location.id,travelVilla);assert.deepEqual(arrived.wallet,before.wallet);
+ const slots=JSON.parse(await target.read());slots.primary='bad';target.replace(JSON.stringify(slots));const rec=await canonicalArchiveInfo(await target.read(),usIdentity);
+ assert.equal((await recoverCanonicalCampaign(target,usIdentity,rec.revision,rec.token)).status,'committed');
+ const restored=await candidateView(target);assert.equal(restored.scene.location.id,localMarketPlace);assert.equal(restored.scene.tick,before.scene.tick);assert.equal(restored.travel.history.length,0);assert.deepEqual(restored.wallet,before.wallet);
 });

@@ -2,6 +2,7 @@
 // Independent preview namespace; no migration of pilot or W08.4 storage records.
 // Only resolved controller actions, never narrator/player-supplied durations.
 import {castCanon,castIdentities} from './world-cast.mjs';
+import {connections} from './world-connectivity.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
 import {visitorSocialBoundary} from './npc-autonomy.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
@@ -35,6 +36,22 @@ function present(placeId,tick){
 }
 // Editorial repertoire v1: immutable, replayable intentions, not player-provided outcomes.
 const maela='npc:maela',vado='place:vado-albor';
+// One explicit, bidirectional candidate road. The editorial atlas remains immutable.
+const villa='place:valdoria-villa',road=connections.find(x=>x.id==='connection:val-villa-vado');
+if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies')fail('ruta canónica incompatible');
+export const candidateTravelRoutes=freeze([road.id]);
+function routeFrom(placeId){
+ if(placeId!==vado&&placeId!==villa)return null;
+ const toId=placeId===vado?villa:vado,minutes=(placeId===vado?road.reverseHours:road.durationHours)*60;
+ return {connectionId:road.id,fromId:placeId,toId,destination:locations.get(toId).name,mode:road.mode,distanceKm:road.distanceKm,minutes,supplies:{grain:Math.ceil(minutes/DAY),water:Math.ceil(minutes/DAY)}};
+}
+function supplyStock(purchases,sales){
+ const stock={grain:0,water:0};
+ for(const p of purchases)if(Object.hasOwn(stock,p.payload.commodityId))stock[p.payload.commodityId]+=p.payload.quantity;
+ for(const p of sales)if(Object.hasOwn(stock,p.payload.commodityId))stock[p.payload.commodityId]-=p.payload.quantity;
+ return stock;
+}
+function hasSupplies(route,stock){return Object.keys(route.supplies).every(k=>stock[k]>=route.supplies[k]);}
 const maelaChoices=freeze([
  {choiceId:'ask-records',label:'Preguntar por las obras del corredor'},
  {choiceId:'ask-proof',label:'Preguntar qué pruebas admite'},
@@ -106,7 +123,12 @@ function resolveDialogue(a,history,relation,purchases,tick){
  }
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
-function actionMinutes(a,placeId,tick){
+function actionMinutes(a,placeId,tick,origin=placeId){
+ if(a?.kind==='travel'){
+  const route=origin===vado?routeFrom(placeId):null;
+  if(!route||!exact(a,['kind','connectionId','toId'])||a.connectionId!==route.connectionId||a.toId!==route.toId)fail('ruta de viaje no autorizada');
+  return route.minutes;
+ }
  if(!a||!Object.hasOwn(durations,a.kind))fail('acción inválida');
  if(a.kind==='resolved-dialogue'){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
@@ -126,11 +148,18 @@ function actionMinutes(a,placeId,tick){
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;const events=[],purchases=[],sales=[],proceedings=[],dialogue=[],perDay=new Map();
+ let tick=0,placeId=s.locationId;const events=[],purchases=[],sales=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
-  tick+=actionMinutes(a,s.locationId,tick);
+  const departure=tick;
+  tick+=actionMinutes(a,placeId,tick,s.locationId);
   if(tick>MAX)fail('límite de simulación');
-  if(a.kind==='resolved-social'){
+  if(a.kind==='travel'){
+   const route=routeFrom(placeId);
+   // Journal inventory is verified by W07 at commit/decode; no caller-supplied supplies.
+   if(!hasSupplies(route,supplyStock(purchases,sales)))fail('provisiones insuficientes');
+   journeys.push({connectionId:route.connectionId,fromId:placeId,toId:route.toId,departedAt:departure,arrivedAt:tick,distanceKm:route.distanceKm,mode:route.mode});
+   placeId=route.toId;
+  }else if(a.kind==='resolved-social'){
    // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
    const seq=events.length+1;
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
@@ -141,9 +170,9 @@ function replayFacts(s,expected){
    dialogue.push({npcId:a.npcId,tick,choiceId:result.choiceId,label:result.label,reply:result.reply,recordId});
    if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:result.proofId?'verified:gameplay-social:'+(i+1)+':source:'+result.proofId.split(':').at(-1):recordId});
   }else if(a.kind==='market-buy'){
-   purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
+   purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(placeId).id,heroId:s.heroId,placeId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
   }else if(a.kind==='market-sell'){
-   sales.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,minUnitCopper:a.minUnitCopper}});
+   sales.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(placeId).id,heroId:s.heroId,placeId,commodityId:a.commodityId,quantity:a.quantity,minUnitCopper:a.minUnitCopper}});
   }else if(Object.hasOwn(membershipActions,a.kind)){
    const day=Math.ceil(tick/DAY),count=(perDay.get(day)??0)+1;
    if(count>12)fail('límite diario de actos institucionales');perDay.set(day,count);
@@ -157,7 +186,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,events,purchases,sales,proceedings,dialogue,continuity,institutionState};
+ return {tick,placeId,journeys,events,purchases,sales,proceedings,dialogue,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -202,12 +231,20 @@ function marketAt(s,expected,world){
  const frames=world.days.map(d=>d.economy);
  return economicOpenDayView({...base,revision:frames.length,frames},facts.purchases.filter(p=>p.tick>closedTick),facts.tick,facts.sales.filter(p=>p.tick>closedTick));
 }
+function walletFrom(v,heroId){
+ const player=v.economy.accounts.find(a=>a.id===heroId);
+ return {copper:player?.copper??playerStartingCopper,stock:player?.stock??Object.fromEntries(commodities.map(c=>[c.id,0]))};
+}
+export function gameplayWalletView(s,expected){
+ const tick=replay(s,expected);
+ return freeze(walletFrom(marketAt(s,expected,worldAt(s,tick)),s.heroId));
+}
 export function gameplayMarketView(s,expected){
- const tick=replay(s,expected),world=worldAt(s,tick),local=localMarkets.get(s.locationId);
+ const {tick,placeId}=replayFacts(s,expected),world=worldAt(s,tick),local=localMarkets.get(placeId);
  if(!local)fail('no hay mercado local');
- const v=marketAt(s,expected,world),player=v.economy.accounts.find(a=>a.id===s.heroId);
- return freeze({tick,marketId:local.id,placeId:s.locationId,
-  wallet:{copper:player?.copper??playerStartingCopper,stock:player?.stock??Object.fromEntries(commodities.map(c=>[c.id,0]))},
+ const v=marketAt(s,expected,world);
+ return freeze({tick,marketId:local.id,placeId,
+  wallet:walletFrom(v,s.heroId),
   quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId),saleReceipts:v.receipts.filter(q=>q.sellerId===s.heroId)});
 }
 export function gameplayInstitutionView(s,expected){
@@ -215,7 +252,7 @@ export function gameplayInstitutionView(s,expected){
  // Player-facing projection: only local institutions and the hero's own membership, never hidden members.
  const nextDay=Math.ceil((facts.tick+15)/DAY);
  const remainingActs=12-facts.proceedings.filter(e=>Math.ceil(e.tick/DAY)===nextDay).length;
- return freeze({tick:facts.tick,locationId:s.locationId,remainingActs,institutions:v.institutions.filter(f=>f.seatId===s.locationId).map(f=>{
+ return freeze({tick:facts.tick,locationId:facts.placeId,remainingActs,institutions:v.institutions.filter(f=>f.seatId===facts.placeId).map(f=>{
   const m=f.members.find(x=>x.npcId===s.heroId),p=profiles.get(f.id),status=m?.effectiveStatus??'none';
   const actions=[];
   if(f.membershipAvailable){
@@ -227,9 +264,9 @@ export function gameplayInstitutionView(s,expected){
  })});
 }
 export function gameplaySessionView(s,expected){
- const tick=replay(s,expected),world=worldAt(s,tick),view=unifiedWorldView(world),place=locations.get(s.locationId);
+ const {tick,placeId}=replayFacts(s,expected),world=worldAt(s,tick),view=unifiedWorldView(world),place=locations.get(placeId);
  return freeze({revision:s.revision,tick,day:Math.floor(tick/DAY)+1,minuteOfDay:tick%DAY,
-  worldTick:view.tick,worldRevision:view.revision,location:{id:place.id,name:place.name,availability:place.availability},
+  worldTick:view.tick,worldRevision:view.revision,originId:s.locationId,location:{id:place.id,name:place.name,availability:place.availability},
   playable:place.availability==='playable',
   scheduledPeople:present(place.id,tick).map(n=>({id:n.id,name:n.name,occupation:names.get(n.id).occupation})),
   // Schedules are previews at sub-day resolution. World-level social and economic facts close daily.
@@ -237,7 +274,7 @@ export function gameplaySessionView(s,expected){
 }
 // Player projection contains only heard exchanges and available intentions, not private context.
 export function gameplayDialogueView(s,expected){
- const facts=replayFacts(s,expected),available=s.locationId===vado&&MAX-facts.tick>=15&&present(s.locationId,facts.tick).some(n=>n.id===maela);
+ const facts=replayFacts(s,expected),available=facts.placeId===vado&&MAX-facts.tick>=15&&present(facts.placeId,facts.tick).some(n=>n.id===maela);
  const options=available?dialogueChoices(facts.dialogue,relationshipView(facts.continuity,maela,s.heroId),facts.purchases,facts.tick).map(x=>({kind:'dialogue-choice',npcId:maela,...x,minutes:15})):[];
  // Only the player's own documented commitments and spoken exchanges leave the engine.
  const used=new Set(facts.dialogue.map(x=>x.choiceId)),pledge=facts.dialogue.find(x=>x.choiceId==='pledge-receipt');
@@ -247,10 +284,19 @@ export function gameplayDialogueView(s,expected){
  if(retraction)commitments.push({kind:'retraction',status:used.has('review-retraction')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(retraction.tick/DAY)?'ready':'awaiting-review'});
  return freeze({options,history:facts.dialogue.map(({recordId,...x})=>x),commitments});
 }
+export function gameplayTravelView(s,expected){
+ const facts=replayFacts(s,expected),route=s.locationId===vado?routeFrom(facts.placeId):null;
+ const stock=supplyStock(facts.purchases,facts.sales),routes=[];
+ if(route){
+  const supplied=hasSupplies(route,stock),withinLimit=facts.tick+route.minutes<=MAX;
+  routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});
+ }
+ return freeze({routes,history:facts.journeys.map(x=>({...x}))});
+}
 // Internal dialogue packet for a currently available individual, never a global player-facing feed.
 export function gameplaySocialContext(s,expected,npcId){
  const facts=replayFacts(s,expected);
- if(!present(s.locationId,facts.tick).some(n=>n.id===npcId))fail('interlocutor no disponible');
+ if(!present(facts.placeId,facts.tick).some(n=>n.id===npcId))fail('interlocutor no disponible');
  const person=names.get(npcId),relation=relationshipView(facts.continuity,npcId,s.heroId);
  return freeze({npcId,name:cast.get(npcId).name,voice:person.voice,tick:facts.tick,
   relationship:{trust:relation.trust,affinity:relation.affinity,fear:relation.fear,unresolvedHarm:relation.unresolvedHarm,stance:relation.stance},
@@ -310,11 +356,11 @@ export async function commitGameplaySession(storage,expected,a,revision){
  // Validate the exact retry at the original time and never apply it twice.
  if(revision<s.revision){
   const previous={...s,revision,actions:s.actions.slice(0,revision)};
-  actionMinutes(a,s.locationId,replay(previous,expected));
+  const facts=replayFacts(previous,expected);actionMinutes(a,facts.placeId,facts.tick,s.locationId);
   return sameAction(s.actions[revision],a)?{status:'duplicate',session:s}:{status:'conflict'};
  }
  if(revision!==s.revision)return {status:'conflict'};
- const tick=replay(s,expected),minutes=actionMinutes(a,s.locationId,tick);
+ const {tick,placeId}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId);
  if(tick+minutes>MAX)return {status:'limit'};
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.

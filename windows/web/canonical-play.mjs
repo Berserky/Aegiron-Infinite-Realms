@@ -14,7 +14,7 @@ function list(id,values,empty){$(id).replaceChildren(...(values.length?values:[e
 function render(v){
  view=v;$('game').hidden=false;$('start').hidden=true;$('refresh').hidden=false;
  const s=v.scene,m=s.minuteOfDay;$('clock').textContent='Día '+s.day+' · '+String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
- $('wallet').textContent=v.market.wallet.copper+' cobres';$('revision').textContent=String(s.revision);
+ $('location').textContent=s.location.name;$('wallet').textContent=v.wallet.copper+' cobres';$('revision').textContent=String(s.revision);
  $('remaining').textContent='Tiempo restante del candidato: '+s.remainingMinutes+' minutos.';
  list('people',s.scheduledPeople.map(p=>p.name+' — '+p.occupation),'Nadie disponible en este momento.');
  const dialogue=$('dialogue-options');dialogue.replaceChildren();
@@ -23,9 +23,9 @@ function render(v){
  const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'}};
  list('social-commitments',v.commitments.map(c=>commitmentLabels[c.kind][c.status]),'Sin compromisos documentados.');
  $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p','Maela Vard: '+x.reply));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
- list('inventory',Object.entries(v.market.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
+ list('inventory',Object.entries(v.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
  $('time-actions').replaceChildren(...v.options.filter(o=>['wait-quarter','wait-hour','rest-time'].includes(o.kind)).map(o=>button(o.label,()=>act({kind:o.kind},v))));
- $('market').replaceChildren(...v.market.quotes.map(q=>{
+ $('market').replaceChildren(...(v.market?v.market.quotes.map(q=>{
   const row=el('div');row.className='entry';row.append(el('h3',names.get(q.commodityId)||q.commodityId),el('p','Compra: '+q.unitCopper+' cobres · Venta: '+q.sellUnitCopper+' cobres · Existencias: '+q.stock));
   const o=v.options.find(x=>x.kind==='market-buy'&&x.commodityId===q.commodityId);
   if(o){const label=el('label','Cantidad');const n=el('input');n.type='number';n.min='1';n.max=String(o.maxQuantity);n.step='1';n.value='1';n.setAttribute('aria-label','Cantidad de '+(names.get(q.commodityId)||q.commodityId));label.append(n);
@@ -36,7 +36,10 @@ function render(v){
    const b=button('Vender '+(names.get(q.commodityId)||q.commodityId),()=>{const quantity=Number(n.value);if(!Number.isSafeInteger(quantity)||quantity<1||quantity>sale.maxQuantity){message('Cantidad fuera del rango permitido.');return}act({kind:'market-sell',commodityId:sale.commodityId,quantity,minUnitCopper:sale.unitCopper},v)});row.append(label,b);
   }else row.append(el('p','Venta no disponible.'));
   return row;
- }));
+ }):[el('p','No hay mercado habilitado en esta ubicación.') ]));
+ const travel=$('travel-options');travel.replaceChildren();
+ for(const r of v.travel.routes){const row=el('div');row.className='entry';row.append(el('h3',r.destination),el('p',r.distanceKm+' km · '+r.minutes/60+' horas a pie · Provisiones: '+r.supplies.grain+' sacos de grano y '+r.supplies.water+' barriles de agua (reserva, no consumo).'));if(r.available){const b=button('Viajar a '+r.destination,()=>act({kind:'travel',connectionId:r.connectionId,toId:r.toId},v));b.dataset.destination=r.toId;row.append(b)}else row.append(el('p',r.reason==='time-limit'?'No cabe en el tiempo restante de campaña.':'Provisiones insuficientes.'));travel.append(row)}
+ list('travel-history',v.travel.history.map(j=>'De '+j.fromId.slice(6)+' a '+j.toId.slice(6)+' · minuto '+j.arrivedAt),'Sin viajes registrados.');
  $('institutions').replaceChildren(...v.institutions.map(f=>{
   const row=el('div');row.className='entry';row.dataset.faction=f.id;row.append(el('h3',f.name),el('p',memberships[f.membershipStatus]||f.membershipStatus));
   const actions=el('div');actions.className='actions';for(const o of v.options.filter(o=>o.factionId===f.id))actions.append(button(o.label,()=>act({kind:o.kind,factionId:f.id},v)));row.append(actions);return row;

@@ -1,7 +1,7 @@
 // W08.5 candidate: one public command boundary for the canonical preview only.
 // No UI activation, narrative authority, pilot save migration or new effects.
 import {economicAccounts} from './world-economy.mjs';
-import {inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
+import {inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayWalletView,gameplayTravelView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
 const exact=(o,keys)=>!!o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const markets=new Set(economicAccounts.filter(a=>a.kind==='market').map(a=>a.placeId));
@@ -13,7 +13,9 @@ function project(s,identity,snapshot){
  const scene=gameplaySessionView(s,identity);
  const options=time.filter(([,minutes])=>scene.remainingMinutes>=minutes).map(([kind,minutes])=>({kind,minutes}));
  const market=markets.has(scene.location.id)?gameplayMarketView(s,identity):null;
- const local=gameplayInstitutionView(s,identity),dialogue=gameplayDialogueView(s,identity);
+ const local=gameplayInstitutionView(s,identity),dialogue=gameplayDialogueView(s,identity),travel=gameplayTravelView(s,identity);
+ const wallet=market?.wallet??(travel.routes.length?gameplayWalletView(s,identity):null);
+ for(const r of travel.routes)if(r.available)options.push({kind:'travel',connectionId:r.connectionId,toId:r.toId,minutes:r.minutes});
  options.push(...dialogue.options);
  if(scene.remainingMinutes>=15){
   for(const p of scene.scheduledPeople)options.push({kind:'talk',npcId:p.id,minutes:15});
@@ -25,7 +27,7 @@ function project(s,identity,snapshot){
   }
   if(local.remainingActs>0)for(const f of local.institutions)for(const kind of f.actions)options.push({kind,factionId:f.id,minutes:15});
  }
- return freeze({mode:'preview',snapshot,scene,market,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,options});
+ return freeze({mode:'preview',snapshot,scene,market,wallet,travel,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,options});
 }
 export async function gameplayControllerView(storage,identity){
  const raw=await storage.read(),loaded=await inspectGameplaySession(raw,identity);
@@ -35,6 +37,7 @@ export async function gameplayControllerView(storage,identity){
 function resolve(a,options){
  if(!a||typeof a.kind!=='string')return null;
  if(time.some(([kind])=>kind===a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {kind:a.kind};
+ if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a};
  if(a.kind==='talk'&&exact(a,['kind','npcId'])&&options.some(o=>o.kind==='talk'&&o.npcId===a.npcId))return {kind:'resolved-dialogue',npcId:a.npcId};
  if(a.kind==='dialogue-choice'&&exact(a,['kind','npcId','choiceId'])&&options.some(o=>o.kind===a.kind&&o.npcId===a.npcId&&o.choiceId===a.choiceId))return {...a};
  if(a.kind==='market-buy'&&exact(a,['kind','commodityId','quantity','maxUnitCopper'])){
