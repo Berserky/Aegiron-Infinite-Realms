@@ -731,3 +731,53 @@ test('W08.3 later institutional closure never rewrites earlier priorities',()=>{
  assert.equal(v.chronicle.find(r=>r.id==='priority:supply:region:val:1440').details.assignment,'proposed');
  assert.equal(v.chronicle.find(r=>r.id==='priority:supply:region:val:2880').details.assignment,'unassigned');
 });
+
+import {encodeUnifiedSave,decodeUnifiedSave,inspectUnifiedStorage,initializeUnifiedStorage,commitUnifiedDays,recoverUnifiedStorage} from './unified-save.mjs';
+const usIdentity={campaignId:'campaign:unified',heroId:'hero:berserky'};
+function usStorage(){
+ let raw=null;
+ return {read:async()=>raw,compareAndSwap:async(a,b)=>{if(a!==raw)return false;raw=b;return true},replace:x=>{raw=x}};
+}
+test('W08.4 checksummed saves round-trip the full campaign and its chronicle',async()=>{
+ const s=uwStep(uwStart(),[uwShortageDay()]),raw=await encodeUnifiedSave(s),decoded=await decodeUnifiedSave(raw,usIdentity);
+ assert.deepEqual(unifiedWorldView(decoded),unifiedWorldView(s));assert.equal(JSON.parse(raw).checksum.length,64);assert.ok(Object.isFrozen(decoded.days));
+ const reordered=JSON.parse(raw);assert.deepEqual(await decodeUnifiedSave(JSON.stringify({checksum:reordered.checksum,world:reordered.world,schemaVersion:1,format:reordered.format}),usIdentity),s);
+});
+test('W08.4 invalid checksum, foreign campaign, malformed JSON and version are rejected',async()=>{
+ const raw=await encodeUnifiedSave(uwStart()),x=JSON.parse(raw);
+ await assert.rejects(decodeUnifiedSave(JSON.stringify({...x,world:{...x.world,campaignId:'campaign:other'}}),usIdentity),/integridad/);
+ await assert.rejects(decodeUnifiedSave(raw,{...usIdentity,heroId:'hero:other'}),/incompatible/);
+ await assert.rejects(decodeUnifiedSave('{',usIdentity));await assert.rejects(decodeUnifiedSave(JSON.stringify({...x,schemaVersion:2}),usIdentity));
+});
+test('W08.4 atomic storage preserves the previous revision and handles identical retries',async()=>{
+ const storage=usStorage(),s=uwStart();
+ assert.equal((await initializeUnifiedStorage(storage,s,usIdentity)).status,'committed');
+ assert.equal((await initializeUnifiedStorage(storage,s,usIdentity)).status,'occupied');
+ const days=[emptyWorldDay(1440)],result=await commitUnifiedDays(storage,usIdentity,days,0);
+ assert.equal(result.status,'committed');assert.equal(result.world.revision,1);
+ const raw=await storage.read(),v=await inspectUnifiedStorage(raw,usIdentity);assert.equal(v.backupRevision,0);assert.equal(v.backupStatus,'valid');
+ assert.equal((await commitUnifiedDays(storage,usIdentity,days,0)).status,'duplicate');assert.equal(await storage.read(),raw);
+ assert.equal((await commitUnifiedDays(storage,usIdentity,[emptyWorldDay(2880)],0)).status,'conflict');
+});
+test('W08.4 corrupted primary offers explicit recovery without silently overwriting it',async()=>{
+ const storage=usStorage();await initializeUnifiedStorage(storage,uwStart(),usIdentity);await commitUnifiedDays(storage,usIdentity,[emptyWorldDay(1440)],0);
+ const x=JSON.parse(await storage.read());x.primary='damaged';storage.replace(JSON.stringify(x));const raw=await storage.read();
+ const v=await inspectUnifiedStorage(raw,usIdentity);assert.equal(v.status,'recovery');assert.equal(v.backupRevision,0);
+ assert.equal((await commitUnifiedDays(storage,usIdentity,[emptyWorldDay(1440)],0)).status,'recovery');assert.equal(await storage.read(),raw);
+ assert.equal((await recoverUnifiedStorage(storage,usIdentity,1,raw)).status,'conflict');
+ assert.equal((await recoverUnifiedStorage(storage,usIdentity,0,raw)).status,'committed');
+ const recovered=await inspectUnifiedStorage(await storage.read(),usIdentity);assert.equal(recovered.status,'ready');assert.equal(recovered.world.revision,0);
+});
+test('W08.4 write conflicts and failures cannot report success or destroy the previous save',async()=>{
+ const storage=usStorage();await initializeUnifiedStorage(storage,uwStart(),usIdentity);const raw=await storage.read();
+ const conflict={read:storage.read,compareAndSwap:async()=>false},failed={read:storage.read,compareAndSwap:async()=>{throw Error('disk')}};
+ assert.equal((await commitUnifiedDays(conflict,usIdentity,[emptyWorldDay(1440)],0)).status,'conflict');
+ assert.equal((await commitUnifiedDays(failed,usIdentity,[emptyWorldDay(1440)],0)).status,'write-failed');assert.equal(await storage.read(),raw);
+});
+test('W08.4 unrelated backup, corrupt container and stale recovery bytes remain protected',async()=>{
+ const storage=usStorage();await initializeUnifiedStorage(storage,uwStart(),usIdentity);await commitUnifiedDays(storage,usIdentity,[emptyWorldDay(1440)],0);
+ const x=JSON.parse(await storage.read());x.backup=await encodeUnifiedSave(createUnifiedWorld('campaign:other','hero:other'));storage.replace(JSON.stringify(x));
+ assert.equal((await inspectUnifiedStorage(await storage.read(),usIdentity)).backupStatus,'invalid');
+ x.primary='bad';storage.replace(JSON.stringify(x));assert.equal((await inspectUnifiedStorage(await storage.read(),usIdentity)).status,'unrecoverable');
+ assert.equal((await inspectUnifiedStorage('bad',usIdentity)).status,'unrecoverable');assert.equal((await recoverUnifiedStorage(storage,usIdentity,0,'stale')).status,'conflict');
+});
