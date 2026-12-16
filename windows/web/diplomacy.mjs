@@ -26,9 +26,10 @@ function eligible(power,p,tick){
 function settle(rows,tick){
  for(const t of rows.values())if(['proposed','accepted','active'].includes(t.status)&&tick>=t.deadline){t.status='expired';t.closedAt=t.deadline;}
 }
+const validHero=x=>typeof x==='string'&&/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x);
 function replay(s){
- if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
- let power=createInstitutionalPower(s.campaignId,s.startTick),last=s.startTick,seq=0;
+ if(!(exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events','heroId'])&&validHero(s.heroId))||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
+ let power=createInstitutionalPower(s.campaignId,s.startTick,s.heroId),last=s.startTick,seq=0;
  const trust=new Map(diplomaticProfiles.map(r=>[r.id,r.initialTrust])),rows=new Map(),seen=new Set(),proofs=new Set();
  for(const e of s.events){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX))fail('evento inválido');
@@ -67,8 +68,8 @@ function replay(s){
  }
  return {power,trust,rows,last};
 }
-export function createDiplomacy(campaignId,startTick=0){
- const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
+export function createDiplomacy(campaignId,startTick=0,heroId){
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[],...(heroId===undefined?{}:{heroId})};replay(s);return freeze(s);
 }
 export function restoreDiplomacy(s){replay(s);return freeze(clone(s))}
 export function diplomacyView(s,tick){

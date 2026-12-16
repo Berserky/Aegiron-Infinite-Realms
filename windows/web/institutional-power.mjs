@@ -42,9 +42,10 @@ function settle(rows,m,tick){
   if(r.nomineeId&&!currentMember(m,r.nomineeId,o.factionId)){r.nomineeId=null;r.nominatedAt=null;}
  }
 }
+const validHero=x=>typeof x==='string'&&/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x);
 function replay(s){
- if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
- let m=createFactionMembership(s.campaignId,s.startTick),last=s.startTick,seq=0;
+ if(!(exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events','heroId'])&&validHero(s.heroId))||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
+ let m=createFactionMembership(s.campaignId,s.startTick,s.heroId),last=s.startTick,seq=0;
  const rows=new Map(officeProfiles.map(o=>[o.id,{officeId:o.id,holderId:null,nomineeId:null,nominatedAt:null,termEnd:null,review:false,tenure:0,vacancyReason:'not-appointed'}]));
  const seen=new Set(),proofs=new Set();
  for(const e of s.events){
@@ -82,8 +83,8 @@ function replay(s){
  }
  return {rows,m,last};
 }
-export function createInstitutionalPower(campaignId,startTick=0){
- const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
+export function createInstitutionalPower(campaignId,startTick=0,heroId){
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[],...(heroId===undefined?{}:{heroId})};replay(s);return freeze(s);
 }
 export function restoreInstitutionalPower(s){replay(s);return freeze(clone(s))}
 export function institutionalPowerView(s,tick){

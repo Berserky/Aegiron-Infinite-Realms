@@ -21,7 +21,7 @@ function envelope(s){
 }
 function compose(s){
  envelope(s);
- const living=createLivingSimulation(s.campaignId,s.heroId,s.startTick),economic=createEconomicSimulation(s.campaignId,s.startTick),factions=createFactionEvolution(s.campaignId,s.startTick);
+ const living=createLivingSimulation(s.campaignId,s.heroId,s.startTick),economic=createEconomicSimulation(s.campaignId,s.startTick),factions=createFactionEvolution(s.campaignId,s.startTick,s.heroId);
  const hours=[],days=[],events=[],proofs=new Set();let tick=s.startTick;
  function proof(x){
   if(typeof x!=='string'||!/^verified:[a-zA-Z0-9:_-]{1,85}$/.test(x)||proofs.has(x))fail('evidencia externa inválida o duplicada');

@@ -6,6 +6,8 @@ import {plannedRoutine,knownFacts} from './character-life.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
 import {commodities,economicAccounts,playerStartingCopper} from './world-economy.mjs';
 import {createEconomicSimulation,economicOpenDayView} from './economic-simulation.mjs';
+import {createFactionEvolution,factionEvolutionView} from './faction-evolution.mjs';
+import {factionProfiles} from './faction-membership.mjs';
 import {createUnifiedWorld,advanceUnifiedWorld,emptyWorldDay,unifiedWorldView,unifiedWorldLimits} from './unified-world.mjs';
 const fail=m=>{throw Error('Gameplay session: '+m)};
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
@@ -15,11 +17,14 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15,'market-buy':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'resolved-social':15,'market-buy':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
 const goodIds=new Set(commodities.map(g=>g.id));
+const institutions=new Map(castCanon.factions.map(f=>[f.id,f]));
+const profiles=new Map(factionProfiles.map(f=>[f.id,f]));
+const membershipActions=Object.freeze({'faction-apply':'apply','faction-withdraw':'withdraw','faction-resign':'resign'});
 const socialKinds=new Set(['help','keptPromise','insult','betrayal','threat','apology','restitution']);
 function identity(x){
  if(!exact(x,['campaignId','heroId'])||typeof x.campaignId!=='string'||!/^campaign:[a-zA-Z0-9][a-zA-Z0-9:_-]{0,118}$/.test(x.campaignId)||typeof x.heroId!=='string'||!/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x.heroId))fail('identidad inválida');
@@ -35,13 +40,15 @@ function actionMinutes(a,placeId,tick){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-buy'){
   if(!exact(a,['kind','commodityId','quantity','maxUnitCopper'])||!localMarkets.has(placeId)||!goodIds.has(a.commodityId)||!Number.isSafeInteger(a.quantity)||a.quantity<1||a.quantity>20||!Number.isSafeInteger(a.maxUnitCopper)||a.maxUnitCopper<1||a.maxUnitCopper>10000)fail('compra local inválida');
+ }else if(Object.hasOwn(membershipActions,a.kind)){
+  if(!exact(a,['kind','factionId'])||institutions.get(a.factionId)?.seatId!==placeId)fail('institución local incompatible');
  }else if(!exact(a,['kind']))fail('campos de acción no autorizados');
  return durations[a.kind];
 }
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0;const events=[],purchases=[];
+ let tick=0;const events=[],purchases=[],proceedings=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
   tick+=actionMinutes(a,s.locationId,tick);
   if(tick>MAX)fail('límite de simulación');
@@ -51,11 +58,20 @@ function replayFacts(s,expected){
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
   }else if(a.kind==='market-buy'){
    purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:localMarkets.get(s.locationId).id,heroId:s.heroId,placeId:s.locationId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
+  }else if(Object.hasOwn(membershipActions,a.kind)){
+   const day=Math.ceil(tick/DAY),count=(perDay.get(day)??0)+1;
+   if(count>12)fail('límite diario de actos institucionales');perDay.set(day,count);
+   // A request/withdrawal/resignation is individual authority; never self-admission or appointment.
+   proceedings.push({tick,kind:'diplomacy',payload:{kind:'power',payload:{kind:'membership',payload:{npcId:s.heroId,factionId:a.factionId,kind:membershipActions[a.kind],authority:'individual'}}},evidenceId:'verified:gameplay-action:'+(i+1)});
   }
  }
  // Reuse W04.4's relationship rules and reject impossible restitution before writing.
  const continuity=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
- return {tick,events,purchases,continuity};
+  // W06 evaluates actual transitions at their completion minute before any write.
+ const base=createFactionEvolution(s.campaignId,0,s.heroId);
+ const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
+ if(proceedings.length)factionEvolutionView(institutionState,tick);
+ return {tick,events,purchases,proceedings,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -66,7 +82,7 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
- const {events,purchases}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const {events,purchases,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
  const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
  // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
  for(const e of events){
@@ -79,6 +95,10 @@ function worldAt(s,tick){
  for(const p of purchases){
   const day=days[Math.ceil(p.tick/DAY)-1];
   if(day)(day.economy.purchases??=[]).push(p);
+ }
+ for(const {tick:at,...e} of proceedings){
+  const day=days[Math.ceil(at/DAY)-1];
+  if(day)day.institutions.push(e);
  }
  for(let i=0;i<count;){
   const batch=days.slice(i,i+unifiedWorldLimits.batchDays);
@@ -99,6 +119,20 @@ export function gameplayMarketView(s,expected){
  return freeze({tick,marketId:local.id,placeId:s.locationId,
   wallet:{copper:player?.copper??playerStartingCopper,stock:player?.stock??Object.fromEntries(commodities.map(c=>[c.id,0]))},
   quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId)});
+}
+export function gameplayInstitutionView(s,expected){
+ const facts=replayFacts(s,expected),v=factionEvolutionView(facts.institutionState,facts.tick);
+ // Player-facing projection: only local institutions and the hero's own membership, never hidden members.
+ return freeze({tick:facts.tick,locationId:s.locationId,institutions:v.institutions.filter(f=>f.seatId===s.locationId).map(f=>{
+  const m=f.members.find(x=>x.npcId===s.heroId),p=profiles.get(f.id),status=m?.effectiveStatus??'none';
+  const actions=[];
+  if(f.membershipAvailable){
+   if(['none','withdrawn','departed','dismissed'].includes(status))actions.push('faction-apply');
+   if(status==='applicant')actions.push('faction-withdraw');
+   if(['member','under-review'].includes(status))actions.push('faction-resign');
+  }
+  return {id:f.id,name:f.name,kind:f.kind,status:f.status,entry:p?.entry??null,exit:p?.exit??null,membershipStatus:status,changedAt:m?.changedAt??null,actions};
+ })});
 }
 export function gameplaySessionView(s,expected){
  const tick=replay(s,expected),world=worldAt(s,tick),view=unifiedWorldView(world),place=locations.get(s.locationId);

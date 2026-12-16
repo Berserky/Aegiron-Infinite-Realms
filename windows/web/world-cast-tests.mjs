@@ -1041,3 +1041,68 @@ test('W08.5 economy: foreign heroes and reused evidence are rejected by the unif
  d.economy.purchases.push({...d.economy.purchases[0],tick:30});
  assert.throws(()=>advanceUnifiedWorld(uwStart(),[d],0),/duplicada/);
 });
+
+import {gameplayInstitutionView} from './gameplay-session.mjs';
+const archiveFaction='faction:org-archivo',faithFaction='faction:faith-lumbre';
+const applyFaction=factionId=>({kind:'faction-apply',factionId});
+const institutionRow=(s,id)=>gameplayInstitutionView(s,usIdentity).institutions.find(f=>f.id===id);
+test('W08.5 institutions: local guild application is not admission or political power',async()=>{
+ const {storage,session}=await marketSession();
+ assert.equal(institutionRow(session,archiveFaction).membershipStatus,'none');
+ const r=await commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),0);
+ assert.equal(r.status,'committed');const row=institutionRow(r.session,archiveFaction);
+ assert.equal(row.membershipStatus,'applicant');assert.equal(row.changedAt,15);
+ assert.deepEqual(row.actions,['faction-withdraw']);
+ const v=unifiedWorldView(gameplayConfirmedWorld(r.session,usIdentity));
+ assert.ok(v.institutions.offices.every(o=>o.holderId!==usIdentity.heroId));
+ assert.ok(!Object.hasOwn(row,'members'));
+});
+test('W08.5 institutions: voluntary faith entry and departure differ from guild approval',async()=>{
+ const storage=usStorage();await startGameplaySession(storage,usIdentity,'place:valdoria-villa');
+ let r=await commitGameplaySession(storage,usIdentity,applyFaction(faithFaction),0);
+ assert.equal(institutionRow(r.session,faithFaction).membershipStatus,'member');
+ r=await commitGameplaySession(storage,usIdentity,{kind:'faction-resign',factionId:faithFaction},1);
+ assert.equal(institutionRow(r.session,faithFaction).membershipStatus,'departed');
+ assert.deepEqual(institutionRow(r.session,faithFaction).actions,['faction-apply']);
+});
+test('W08.5 institutions: requests and withdrawal persist in the confirmed world and chronicle',async()=>{
+ const {storage}=await marketSession();
+ await commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),0);
+ await commitGameplaySession(storage,usIdentity,{kind:'faction-withdraw',factionId:archiveFaction},1);
+ let r;for(let i=2;i<=4;i++)r=await commitGameplaySession(storage,usIdentity,{kind:'rest-time'},i);
+ const v=unifiedWorldView(gameplayConfirmedWorld(r.session,usIdentity));
+ const row=v.institutions.institutions.find(x=>x.id===archiveFaction);
+ assert.equal(row.members.find(x=>x.npcId===usIdentity.heroId).effectiveStatus,'withdrawn');
+ assert.equal(v.chronicle.filter(x=>x.category==='institution').length,2);
+ const loaded=await inspectGameplaySession(await storage.read(),usIdentity);
+ assert.deepEqual(gameplayInstitutionView(loaded.session,usIdentity),gameplayInstitutionView(r.session,usIdentity));
+});
+test('W08.5 institutions: remote application, invented authority, self-admission and invalid transitions fail atomically',async()=>{
+ const {storage}=await marketSession(),raw=await storage.read();
+ for(const a of [applyFaction('faction:org-puentes'),{...applyFaction(archiveFaction),authority:'institution'},{kind:'faction-admit',factionId:archiveFaction},{kind:'faction-withdraw',factionId:archiveFaction},{kind:'faction-nominate',factionId:archiveFaction}])await assert.rejects(commitGameplaySession(storage,usIdentity,a,0));
+ assert.equal(await storage.read(),raw);
+ await commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),0);const saved=await storage.read();
+ await assert.rejects(commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),1),/solicitud incompatible/);
+ assert.equal((await commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),0)).status,'duplicate');
+ assert.equal((await commitGameplaySession(storage,usIdentity,applyFaction('faction:gov-val'),0)).status,'conflict');
+ assert.equal(await storage.read(),saved);
+});
+test('W08.5 institutions: only campaign hero may join through W06 and office advancement remains gated',()=>{
+ let s=createFactionMembership(usIdentity.campaignId,0,usIdentity.heroId);
+ const e={id:'hero-application',seq:1,tick:15,npcId:usIdentity.heroId,factionId:archiveFaction,kind:'apply',authority:'individual',evidenceId:'verified:hero-application'};
+ s=appendMembershipEvent(s,e,0).nextState;
+ assert.throws(()=>appendMembershipEvent(s,{...e,id:'foreign',seq:2,tick:30,npcId:'hero:other',evidenceId:'verified:foreign'},1));
+ const admission={...e,id:'hero-admission',seq:2,tick:30,kind:'admit',authority:'institution',evidenceId:'verified:hero-admission'};
+ assert.throws(()=>appendMembershipEvent(s,{...admission,authority:'individual'},1));
+ s=appendMembershipEvent(s,admission,1).nextState;
+ assert.equal(membershipView(s,usIdentity.heroId)[0].status,'member');
+ assert.throws(()=>membershipView(createFactionMembership(usIdentity.campaignId),usIdentity.heroId));
+});
+test('W08.5 institutions: recovering prior revision restores affiliation and time jointly',async()=>{
+ const {storage}=await marketSession();
+ await commitGameplaySession(storage,usIdentity,applyFaction(archiveFaction),0);
+ const damaged=JSON.parse(await storage.read());damaged.primary='bad';storage.replace(JSON.stringify(damaged));const raw=await storage.read();
+ const recovered=await recoverGameplaySession(storage,usIdentity,0,raw);assert.equal(recovered.status,'committed');
+ assert.equal(institutionRow(recovered.session,archiveFaction).membershipStatus,'none');
+ assert.equal(gameplayInstitutionView(recovered.session,usIdentity).tick,0);
+});

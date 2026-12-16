@@ -21,13 +21,14 @@ if(factions.size!==castCanon.factions.length||castCanon.factions.some(f=>!factio
 const key=(n,f)=>n+'|'+f;
 const fields=['id','seq','tick','npcId','factionId','kind','evidenceId','authority'];
 const allowedAuthority=freeze({apply:'individual',admit:'institution',withdraw:'individual',resign:'individual',release:'institution',review:'institution',dismiss:'institution',clear:'institution'});
+const validHero=x=>typeof x==='string'&&/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x);
 function replay(s){
- if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
+ if(!(exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events','heroId'])&&validHero(s.heroId))||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>2000||s.revision!==s.events.length)fail('estado incompatible');
  const rows=new Map(),seen=new Set(),proofs=new Set();
  for(const n of people.values())if(n.factionId!==null)rows.set(key(n.id,n.factionId),{npcId:n.id,factionId:n.factionId,status:'member',origin:'canon',changedAt:s.startTick});
  let last=s.startTick,seq=0;
  for(const e of s.events){
-  if(!exact(e,fields)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX)||!people.has(e.npcId)||!factions.has(e.factionId)||!Object.hasOwn(allowedAuthority,e.kind)||e.authority!==allowedAuthority[e.kind])fail('evento inválido');
+  if(!exact(e,fields)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX)||!(people.has(e.npcId)||e.npcId===s.heroId&&validHero(s.heroId))||!factions.has(e.factionId)||!Object.hasOwn(allowedAuthority,e.kind)||e.authority!==allowedAuthority[e.kind])fail('evento inválido');
   const f=factions.get(e.factionId),k=key(e.npcId,e.factionId),r=rows.get(k),status=r?.status??'none';
   let next;
   switch(e.kind){
@@ -59,12 +60,12 @@ function replay(s){
  }
  return {rows,last};
 }
-export function createFactionMembership(campaignId,startTick=0){
- const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
+export function createFactionMembership(campaignId,startTick=0,heroId){
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[],...(heroId===undefined?{}:{heroId})};replay(s);return freeze(s);
 }
 export function restoreFactionMembership(s){replay(s);return freeze(clone(s))}
 export function membershipView(s,npcId){
- const {rows}=replay(s);if(!people.has(npcId))fail('personaje desconocido');
+ const {rows}=replay(s);if(!(people.has(npcId)||npcId===s.heroId&&validHero(s.heroId)))fail('personaje desconocido');
  return freeze([...rows.values()].filter(r=>r.npcId===npcId).map(r=>({...r})));
 }
 export function factionView(s,factionId){

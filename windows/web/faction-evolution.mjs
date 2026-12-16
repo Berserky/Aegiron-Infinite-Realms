@@ -32,9 +32,10 @@ function checkDiplomaticTarget(rows,p){
   active(rows,rel.a);active(rows,rel.b);
  }
 }
+const validHero=x=>typeof x==='string'&&/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(x);
 function replay(s){
- if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>1000||s.revision!==s.events.length)fail('estado incompatible');
- let diplomacy=createDiplomacy(s.campaignId,s.startTick),last=s.startTick,seq=0;
+ if(!(exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events','heroId'])&&validHero(s.heroId))||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>1000||s.revision!==s.events.length)fail('estado incompatible');
+ let diplomacy=createDiplomacy(s.campaignId,s.startTick,s.heroId),last=s.startTick,seq=0;
  const rows=initial(),seen=new Set(),proofs=new Set(),closedTreaties=new Map(),closedOffices=new Map();
  for(const e of s.events){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX))fail('evento inválido');
@@ -75,15 +76,15 @@ function replay(s){
  }
  return {rows,diplomacy,closedTreaties,closedOffices,last};
 }
-export function createFactionEvolution(campaignId,startTick=0){
- const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[]};replay(s);return freeze(s);
+export function createFactionEvolution(campaignId,startTick=0,heroId){
+ const s={schemaVersion:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,campaignId,startTick,revision:0,events:[],...(heroId===undefined?{}:{heroId})};replay(s);return freeze(s);
 }
 export function restoreFactionEvolution(s){replay(s);return freeze(clone(s))}
 export function factionEvolutionView(s,tick){
  const {rows,diplomacy,closedTreaties,closedOffices,last}=replay(s);if(!int(tick,last,MAX))fail('reloj inválido');
  const d=diplomacyView(diplomacy,tick),power=institutionalPowerView(d.power,tick);
  const institutions=[...rows.values()].map(r=>{
-  const members=r.origin==='canon'?[...people].flatMap(n=>membershipView(power.membership,n).filter(m=>m.factionId===r.id)):[];
+  const members=r.origin==='canon'?[...people,...(s.heroId?[s.heroId]:[])].flatMap(n=>membershipView(power.membership,n).filter(m=>m.factionId===r.id)):[];
   return {...r,members:members.map(m=>({...m,effectiveStatus:r.status==='active'?m.status:'institution-closed'})),membershipAvailable:r.origin==='canon'&&r.status==='active'};
  });
  return freeze({tick,institutions,offices:power.offices.map(o=>rows.get(o.profile.factionId).status==='active'?o:{...o,historicalHolderId:closedOffices.get(o.officeId),holderId:null,nomineeId:null,status:'institution-closed'}),relations:d.relations.map(r=>({...r,available:rows.get(r.a).status==='active'&&rows.get(r.b).status==='active'})),treaties:d.treaties.map(t=>closedTreaties.has(t.treatyId)?{...t,status:'institution-closed',closedAt:closedTreaties.get(t.treatyId)}:t)});
