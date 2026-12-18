@@ -39,6 +39,21 @@ function render(v){
  }):[el('p','No hay mercado habilitado en esta ubicación.') ]));
  const access=v.options.find(o=>o.kind==='market-access');
  if(access)$('market').replaceChildren(el('p','El puesto de Villa puede habilitarse con existencias y caja limitadas. Acceder cuesta 15 minutos, sin cargo monetario.'),button(access.label,()=>act({kind:access.kind},v)));
+ if(v.market?.resupply){
+  const supply=v.market.resupply,panel=el('div');panel.className='entry';
+  panel.append(el('h3','Abastecimiento de Villa'));
+  const enable=v.options.find(o=>o.kind==='market-supply');
+  if(enable)panel.append(el('p','Activa este circuito experimental (15 minutos, sin cargo). El puesto pedirá existencias a Vado cuando haya excedentes, y las cargas tardarán varios días.'),button(enable.label,()=>act({kind:enable.kind},v)));
+  else if(supply.enabled){
+   panel.append(el('p','Circuito activo. Se evalúa al cierre de cada día, incluso si viajas a otro lugar.'));
+   if(!supply.shipments.length)panel.append(el('p','Sin cargas despachadas; pendiente de cierre diario y excedentes.'));
+   for(const sh of supply.shipments){
+    const name=names.get(sh.commodityId)||sh.commodityId;
+    panel.append(el('p',name+' · '+sh.quantity+' unidades · '+(sh.status==='delivered'?'Recibido, día '+(Math.floor(sh.closedAt/1440)+1):sh.status==='lost'?'Carga perdida':'En tránsito · llegada desde día '+(Math.floor(sh.eta/1440)+1)+', al cierre diario')));
+   }
+  }
+  $('market').prepend(panel);
+ }
  const travel=$('travel-options');travel.replaceChildren();
  for(const r of v.travel.routes){const row=el('div');row.className='entry';row.append(el('h3',r.destination),el('p',r.distanceKm+' km · '+r.minutes/60+' horas a pie · Provisiones: '+r.supplies.grain+' sacos de grano y '+r.supplies.water+' barriles de agua (consumo real al partir, sin peaje).'+(r.returnReserve.grain?' Lleva además '+r.returnReserve.grain+' sacos y '+r.returnReserve.water+' barriles para regresar; no dependas de las existencias del destino.':'')));if(r.available){const b=button('Viajar a '+r.destination,()=>act({kind:'travel',connectionId:r.connectionId,toId:r.toId},v));b.dataset.destination=r.toId;row.append(b)}else row.append(el('p',r.reason==='time-limit'?'No hay tiempo suficiente para este viaje y, si corresponde, el regreso.':'Provisiones insuficientes.'));travel.append(row)}
  list('travel-history',v.travel.history.map(j=>'De '+j.fromId.slice(6)+' a '+j.toId.slice(6)+' · minuto '+j.arrivedAt+' · consumo: '+j.consumed.grain+' grano, '+j.consumed.water+' agua'),'Sin viajes registrados.');

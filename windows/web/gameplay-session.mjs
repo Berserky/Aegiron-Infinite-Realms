@@ -19,7 +19,7 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'market-supply':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
@@ -128,7 +128,7 @@ function resolveDialogue(a,history,relation,purchases,tick){
  }
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
-function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false){
+function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false){
  const marketAllowed=localMarkets.has(placeId)||(villageActive&&placeId===villa);
  if(a?.kind==='travel'||a?.kind==='travel-funded'){
   const route=origin===vado?routeFrom(placeId):null;
@@ -144,6 +144,8 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-access'){
   if(!exact(a,['kind'])||origin!==vado||placeId!==villa||villageActive)fail('acceso al mercado no autorizado');
+ }else if(a.kind==='market-supply'){
+  if(!exact(a,['kind'])||origin!==vado||placeId!==villa||!villageActive||supplyStarted)fail('abastecimiento no autorizado');
  }else if(a.kind==='market-buy'){
   if(!exact(a,['kind','commodityId','quantity','maxUnitCopper'])||!marketAllowed||!goodIds.has(a.commodityId)||!Number.isSafeInteger(a.quantity)||a.quantity<1||a.quantity>20||!Number.isSafeInteger(a.maxUnitCopper)||a.maxUnitCopper<1||a.maxUnitCopper>10000)fail('compra local inválida');
  }else if(a.kind==='market-sell'){
@@ -156,10 +158,10 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false){
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0,placeId=s.locationId,villageActive=false;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
+ let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
-  tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive);
+  tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null);
   if(tick>MAX)fail('límite de simulación');
   if(a.kind==='travel'||a.kind==='travel-funded'){
    const route=routeFrom(placeId),funded=a.kind==='travel-funded';
@@ -177,6 +179,8 @@ function replayFacts(s,expected){
   }else if(a.kind==='market-access'){
    marketArrivals.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{heroId:s.heroId,fromId:vado,toId:villa}});
    villageActive=true;
+  }else if(a.kind==='market-supply'){
+   supplyStartTick=tick;
   }else if(a.kind==='resolved-social'){
    // Evidence is deterministic and bound to the recorded action, not supplied by the narrator.
    const seq=events.length+1;
@@ -204,7 +208,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,placeId,villageActive,journeys,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState};
+ return {tick,placeId,villageActive,supplyStartTick,journeys,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -215,8 +219,9 @@ function create(expected,locationId){
 function worldAt(s,tick){
  let world=createUnifiedWorld(s.campaignId,s.heroId);
  const count=Math.floor(tick/DAY);
- const {events,purchases,sales,provisions,marketArrivals,proceedings}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
+ const {events,purchases,sales,provisions,marketArrivals,proceedings,supplyStartTick}=replayFacts(s,{campaignId:s.campaignId,heroId:s.heroId});
  const days=Array.from({length:count},(_,i)=>emptyWorldDay((i+1)*DAY));
+ if(supplyStartTick!==null){const day=days[Math.ceil(supplyStartTick/DAY)-1];if(day)day.economy.villageSupplyStart=true;}
  // Preserve exact minutes in the session journal; publish the event into W08 at the enclosing hour.
  for(const e of events){
   const hour=Math.ceil(e.tick/60)*60,day=days[Math.ceil(hour/DAY)-1];
@@ -266,15 +271,16 @@ export function gameplayWalletView(s,expected){
  return freeze(walletFrom(marketAt(s,expected,worldAt(s,tick)),s.heroId));
 }
 export function gameplayMarketAccess(s,expected){
- const {placeId,villageActive,tick}=replayFacts(s,expected);
- return freeze({available:localMarkets.has(placeId)||(villageActive&&placeId===villa),canAccess:s.locationId===vado&&placeId===villa&&!villageActive&&MAX-tick>=15});
+ const {placeId,villageActive,tick,supplyStartTick}=replayFacts(s,expected);
+ return freeze({available:localMarkets.has(placeId)||(villageActive&&placeId===villa),canAccess:s.locationId===vado&&placeId===villa&&!villageActive&&MAX-tick>=15,canSupply:s.locationId===vado&&placeId===villa&&villageActive&&supplyStartTick===null&&MAX-tick>=15});
 }
 export function gameplayMarketView(s,expected){
- const {tick,placeId,villageActive}=replayFacts(s,expected),world=worldAt(s,tick),local=placeId===villa&&villageActive?villageMarket:localMarkets.get(placeId);
+ const {tick,placeId,villageActive,supplyStartTick}=replayFacts(s,expected),world=worldAt(s,tick),local=placeId===villa&&villageActive?villageMarket:localMarkets.get(placeId);
  if(!local)fail('no hay mercado local');
  const v=marketAt(s,expected,world);
  return freeze({tick,marketId:local.id,placeId,
   wallet:walletFrom(v,s.heroId),
+  ...(placeId===villa?{resupply:{enabled:supplyStartTick!==null,shipments:v.economy.shipments.filter(x=>x.toId===local.id&&x.shipmentId.startsWith('auto-villa:')).map(x=>({commodityId:x.commodityId,quantity:x.quantity,remaining:x.remaining,status:x.status,departedAt:x.departedAt,eta:x.eta,closedAt:x.closedAt}))}}:{}),
   quotes:v.quotes.filter(q=>q.marketId===local.id),receipts:v.receipts.filter(q=>q.buyerId===s.heroId),saleReceipts:v.receipts.filter(q=>q.sellerId===s.heroId)});
 }
 export function gameplayInstitutionView(s,expected){
@@ -386,13 +392,13 @@ export async function commitGameplaySession(storage,expected,a,revision){
  // Validate the exact retry at the original time and never apply it twice.
  if(revision<s.revision){
   const previous={...s,revision,actions:s.actions.slice(0,revision)};
-  const facts=replayFacts(previous,expected);actionMinutes(a,facts.placeId,facts.tick,s.locationId,facts.villageActive);
+  const facts=replayFacts(previous,expected);actionMinutes(a,facts.placeId,facts.tick,s.locationId,facts.villageActive,facts.supplyStartTick!==null);
   return sameAction(s.actions[revision],a)?{status:'duplicate',session:s}:{status:'conflict'};
  }
  if(revision!==s.revision)return {status:'conflict'};
  // Reservation-only travel is a legacy replay operation, not a new command.
  if(a?.kind==='travel')fail('viaje histórico no autorizado para nuevas acciones');
- const {tick,placeId,villageActive}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive);
+ const {tick,placeId,villageActive,supplyStartTick}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null);
  if(tick+minutes>MAX)return {status:'limit'};
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.

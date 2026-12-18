@@ -1699,3 +1699,84 @@ test('W08.5 village commerce: access is local, persistent, finite and preserves 
  assert.ok(v.chronicle.some(x=>x.kind==='player-market-arrival'));
  assert.equal(before.scene.originId,returned.scene.originId);
 });
+
+// W08.5 increment 16: versioned opt-in, autonomous finite freight and deterministic arrival.
+function villageSupplyDay(){
+ const day=emptyWorldDay(1440);
+ day.economy.purchases=[{tick:15,evidenceId:'verified:setup-buy',payload:{marketId:'market:val',heroId:'hero:berserky',placeId:localMarketPlace,commodityId:'grain',quantity:1,maxUnitCopper:100}}];
+ day.economy.marketArrivals=[{tick:30,evidenceId:'verified:setup-arrival',payload:{heroId:'hero:berserky',fromId:localMarketPlace,toId:travelVilla}}];
+ return day;
+}
+test('W08.5 village supply: explicit one-time activation, finite dispatch, no teleportation or treasury mint',()=>{
+ const day=villageSupplyDay(),legacy=unifiedWorldView(uwStep(uwStart(),[day]));
+ const f={...day,economy:{...day.economy,villageSupplyStart:true}},world=uwStep(uwStart(),[f]),view=unifiedWorldView(world);
+ const e=view.economy.markets.economy,b=legacy.economy.markets.economy,sh=e.shipments[0];
+ assert.equal(b.shipments.length,0);assert.equal(e.shipments.length,1);
+ assert.equal(sh.status,'in-transit');assert.equal(sh.commodityId,'grain');assert.equal(sh.quantity,4);
+ assert.equal(sh.route.legs[0].connectionId,'connection:val-villa-vado');
+ assert.equal(sh.eta,1440+sh.route.durationMinutes);assert.ok(sh.eta>1440);
+ assert.equal(e.stockInTransit.grain,sh.quantity);
+ const row=(v,id)=>v.accounts.find(a=>a.id===id);
+ assert.equal(row(e,'market:val').stock.grain,row(b,'market:val').stock.grain-sh.quantity);
+ assert.equal(row(e,'market:val-villa').stock.grain,row(b,'market:val-villa').stock.grain);
+ assert.deepEqual(e.totalStock,b.totalStock);assert.equal(e.totalCopper,b.totalCopper);
+ assert.equal(view.chronicle.filter(x=>x.category==='freight'&&x.kind==='dispatch').length,1);
+ assert.throws(()=>uwStep(uwStart(),[{...emptyWorldDay(1440),economy:{...emptyEconomicDay(1440),villageSupplyStart:true}}]),/sin mercado/);
+ assert.throws(()=>uwStep(world,[{...emptyWorldDay(2880),economy:{...emptyEconomicDay(2880),villageSupplyStart:true}}]),/activación/);
+ const bad=villageSupplyDay();bad.economy.villageSupplyStart='true';assert.throws(()=>uwStep(uwStart(),[bad]),/activación/);
+ const spoof=villageSupplyDay();spoof.economy.freight=[{kind:'dispatch',payload:{...freightPayload(),shipmentId:'auto-villa:spoof'},evidenceId:'verified:spoof'}];assert.throws(()=>uwStep(uwStart(),[spoof]),/transporte/);
+});
+test('W08.5 village supply: arrival not before ETA, no duplicate, stable restore and old frames unaffected',()=>{
+ const day=villageSupplyDay();day.economy.villageSupplyStart=true;
+ let s=uwStep(uwStart(),[day]);const initial=unifiedWorldView(s).economy.markets.economy.shipments[0];
+ const steps=Math.ceil(initial.eta/1440);
+ for(let d=2;d<=steps;d++){
+  s=uwStep(s,[emptyWorldDay(d*1440)]);const v=unifiedWorldView(s),cargo=v.economy.markets.economy.shipments.find(x=>x.shipmentId===initial.shipmentId);
+  assert.equal(cargo.status,d===steps?'delivered':'in-transit');
+  if(d<steps)assert.equal(v.economy.markets.economy.shipments.length,1);
+ }
+ const end=unifiedWorldView(s),cargo=end.economy.markets.economy.shipments[0];
+ assert.equal(cargo.closedAt,steps*1440);assert.equal(cargo.remaining,0);
+ assert.equal(end.economy.markets.economy.accounts.find(a=>a.id==='market:val-villa').stock.grain,12);
+ assert.equal(end.chronicle.filter(x=>x.category==='freight'&&x.kind==='arrive'&&x.details.shipmentId===initial.shipmentId).length,1);
+ assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(s)))),end);
+});
+test('W08.5 village supply: local controller activation persists, runs during return travel, and cannot be repeated',async()=>{
+ const s=await candidateStorage();await provisionTravel(s);
+ assert.equal((await dialogueStep(s,{kind:'market-supply'})).status,'rejected');
+ assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'committed');
+ assert.equal((await dialogueStep(s,{kind:'market-supply'})).status,'rejected');
+ assert.equal((await dialogueStep(s,{kind:'market-access'})).status,'committed');
+ const before=await candidateView(s);assert.equal(before.market.resupply.enabled,false);
+ assert.equal((await dialogueStep(s,{kind:'market-supply',quantity:20})).status,'rejected');
+ const action={kind:'market-supply'};
+ assert.equal((await dialogueStep(s,action)).status,'committed');
+ const active=await candidateView(s);assert.equal(active.market.resupply.enabled,true);assert.deepEqual(active.wallet,before.wallet);
+ assert.equal((await dialogueStep(s,action)).status,'rejected');
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
+ assert.deepEqual((await candidateView(target)).market,active.market);
+ assert.equal((await dialogueStep(target,travelIntent(localMarketPlace))).status,'committed');
+ assert.equal((await dialogueStep(target,{kind:'rest-time'})).status,'committed');
+ const loaded=await inspectGameplaySession(await target.read(),usIdentity),world=gameplayConfirmedWorld(loaded.session,usIdentity),v=unifiedWorldView(world);
+ assert.equal(world.days.filter(d=>d.economy.villageSupplyStart===true).length,1);
+ assert.ok(v.chronicle.some(x=>x.category==='freight'&&x.kind==='dispatch'));
+ assert.ok(v.chronicle.some(x=>x.category==='freight'&&x.kind==='arrive'));
+ assert.equal((await candidateView(target)).wallet.copper,active.wallet.copper);
+});
+test('W08.5 village supply: protects source reserves and leaves previously recorded economy unchanged until activation',()=>{
+ const day=villageSupplyDay();
+ day.economy.productionFactors=[{regionId:'region:val',percent:0}];
+ // The capital retained 51 grain after the initial purchase and village subdivision.
+ // Competing, independently verified shipments leave only eleven units there.
+ day.economy.freight=[0,1].map(i=>({kind:'dispatch',payload:freightPayload({shipmentId:'cargo:competing-grain:'+i,quantity:20}),evidenceId:'verified:competing-grain:'+i}));
+ const old=unifiedWorldView(uwStep(uwStart(),[day]));
+ const source=old.economy.markets.economy.accounts.find(a=>a.id==='market:val');
+ assert.equal(source.stock.grain,11);
+ const f={...day,economy:{...day.economy,villageSupplyStart:true}},active=unifiedWorldView(uwStep(uwStart(),[f]));
+ const a=active.economy.markets.economy;
+ assert.equal(a.accounts.find(x=>x.id==='market:val').stock.grain,11);
+ assert.ok(!a.shipments.some(x=>x.shipmentId.startsWith('auto-villa:')&&x.commodityId==='grain'));
+ assert.deepEqual(a.totalStock,old.economy.markets.economy.totalStock);
+ assert.equal(a.totalCopper,old.economy.markets.economy.totalCopper);
+});

@@ -34,7 +34,8 @@ export function buildChronicle(s,economy,institutions,consequences){
    // The observer knows their own interaction; the subject need not know an observer's assessment.
    add(record('social:'+x.evidenceId,h.tick,'social',x.kind,null,[x.observerId,x.subjectId],[x.observerId],[],{evidenceId:x.evidenceId,subjectId:x.subjectId}));
   }
-  for(const x of d.economy.freight){
+  const derivedFreight=economy.days.find(day=>day.tick===d.tick)?.resupply??[];
+  for(const x of [...d.economy.freight,...derivedFreight]){
    const sh=economy.markets.economy.shipments.find(y=>y.shipmentId===x.payload.shipmentId);
    if(!sh)fail('carga sin historial');
    const destination=economy.markets.economy.accounts.find(a=>a.id===sh.toId);

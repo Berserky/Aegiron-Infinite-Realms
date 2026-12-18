@@ -59,5 +59,32 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.match(await second.locator('#travel-options').innerText(),/Provisiones insuficientes/);
  assert.equal(await second.getByRole('button',{name:'Viajar a Villa de Valdoria',exact:true}).count(),0);
  await second.close();
+ // Fresh independent campaign: actually travel, activate the market and supply circuit.
+ const third=await browser.newPage({viewport:{width:393,height:852}});
+ third.on('pageerror',e=>errors.push(e.message));
+ await third.goto(base+'/canonical-play.html');
+ await third.locator('#campaign-id').fill('supply-smoke');await third.locator('#hero-id').fill('supply-hero');await third.locator('#open').click();
+ await third.locator('#start').waitFor({state:'visible'});await third.locator('#start').click();await third.locator('#game').waitFor({state:'visible'});
+ for(const [name,rev] of [['Grano',1],['Agua',2]]){
+  await third.getByRole('spinbutton',{name:'Cantidad de '+name,exact:true}).fill('6');
+  await third.getByRole('button',{name:'Comprar '+name,exact:true}).click();
+  await third.waitForFunction(r=>document.getElementById('revision').textContent===String(r),rev);
+ }
+ await third.getByRole('button',{name:'Viajar a Villa de Valdoria',exact:true}).click();
+ await third.waitForFunction(()=>document.getElementById('revision').textContent==='3',{},{timeout:60000});
+ assert.match(await third.locator('#location').innerText(),/Villa de Valdoria/);
+ await third.getByRole('button',{name:'Acceder al mercado de Villa',exact:true}).click();
+ await third.waitForFunction(()=>document.getElementById('revision').textContent==='4',{},{timeout:60000});
+ await third.getByRole('button',{name:'Activar abastecimiento del puesto',exact:true}).click();
+ await third.waitForFunction(()=>document.getElementById('revision').textContent==='5',{},{timeout:60000});
+ assert.match(await third.locator('#market').innerText(),/Circuito activo/);
+ await third.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();
+ await third.waitForFunction(()=>document.getElementById('revision').textContent==='6',{},{timeout:60000});
+ assert.match(await third.locator('#market').innerText(),/En tránsito/);
+ await third.reload();await third.locator('#game').waitFor({state:'visible',timeout:60000});
+ assert.match(await third.locator('#market').innerText(),/En tránsito/);
+ assert.equal(await third.getByRole('button',{name:'Activar abastecimiento del puesto',exact:true}).count(),0);
+ assert.ok(await third.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await third.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
