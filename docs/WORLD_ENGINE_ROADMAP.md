@@ -75,3 +75,6 @@ Comenzar W00.1: auditar el prototipo aprobado y definir los contratos del canon 
 
 ### 8. Checkpoint de reconciliación de producto — 2026-12-18
 Las 19 fases y sus gates anteriores permanecen vigentes. Véase [Reconciliación de prioridades y estado auditado](WORLD_ENGINE_REALIGNMENT.md) para distinguir las etiquetas históricas de ingeniería del roadmap de producto, el cierre acotado del incremento económico 18 de W08.5 (base #250 SUCCESS, W12 no cerrada) y el siguiente trabajo W08.5.19 orientado a reglas del héroe, un encuentro de aventura y recuperación de los gates W06–W08. La economía es apoyo opcional, no requisito para vivir una aventura; se congela su expansión hasta W12 salvo integración indispensable o corrección de regresiones.
+
+### 9. Continuidad obligatoria de sesiones e incrementos
+Antes de desarrollar, leer [instrucciones del repositorio](../AGENTS.md), [protocolo maestro](CONTINUITY_PROTOCOL.md), [checkpoint vivo](PROJECT_CHECKPOINT.md) y la bitácora activa, además de cotejar HEAD, CI y código con los gates de este roadmap. Actualizar checkpoint y bitácora con evidencia en cada cierre. Para trasladar a otro chat usar [prompt oficial reusable](NEW_CHAT_PROMPT.md). Estos documentos no cambian las 19 fases ni la realineación de prioridades.

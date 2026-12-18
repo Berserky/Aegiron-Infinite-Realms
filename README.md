@@ -1,5 +1,7 @@
 # AEGIRON — Infinite Realms · Android 0.3.2
 
+> **Continuidad de desarrollo (2026-12-18):** la descripción de versiones y arquitectura de este README es histórica. Para trabajar en el RPG actual, leer [AGENTS.md](AGENTS.md), [protocolo maestro](docs/CONTINUITY_PROTOCOL.md), [roadmap oficial](docs/WORLD_ENGINE_ROADMAP.md), [realineación](docs/WORLD_ENGINE_REALIGNMENT.md), [checkpoint vivo](docs/PROJECT_CHECKPOINT.md) y [prompt de inicio de chat](docs/NEW_CHAT_PROMPT.md). Verificar el HEAD y GitHub Actions de la rama activa antes de modificar código. No tomar las instrucciones de instalación del prototipo histórico como arquitectura vigente.
+
 Prototipo personal, autónomo por dispositivo, en español. No es aún el juego completo ni una implementación integral de D&D 5e.
 
 ## Windows (x64)

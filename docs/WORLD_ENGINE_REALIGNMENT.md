@@ -63,3 +63,6 @@ Ejemplo de intención de diseño, no contenido aprobado: un viajero llega a una 
 
 ## 6. Política para continuidad y QA
 Cada nuevo incremento debe indicar fase de producto + número de ingeniería, experiencia concreta que recibe el jugador, gates afectados, dependencia reutilizada, no-alcance (para evitar desvío), pruebas y evidencia de CI, limitaciones y siguiente decisión. Distinguir implementado, en QA, aprobado y publicado. Una prueba de simulación sin interacción no acredita una experiencia completa. Un CI verde no es prueba física ni aceptación de lanzamiento. Un incremento que no aporta al RPG principal o a una dependencia indispensable espera su fase. Conservar main, firma, applicationId, canal estable y partidas; no reconstruir el roadmap al cambiar de chat.
+
+## 7. Continuidad permanente
+La preservación de esta dirección se rige por [AGENTS.md](../AGENTS.md) y [el protocolo maestro](CONTINUITY_PROTOCOL.md). Toda sesión debe leer ambas fuentes, el roadmap rector, este documento, [el checkpoint vivo](PROJECT_CHECKPOINT.md) y la bitácora correspondiente antes de proponer o implementar un incremento. Al cerrar, actualizar bitácora y checkpoint; [prompt de inicio reusable](NEW_CHAT_PROMPT.md) para nuevos chats. El estado aquí auditado es histórico, no sustituye al checkpoint cambiante ni a la verificación del HEAD/CI.
