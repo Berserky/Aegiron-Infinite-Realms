@@ -1,6 +1,7 @@
 // W08.5 temporal gameplay candidate. One authoritative journal, one CAS per action.
 // Independent preview namespace; no migration of pilot or W08.4 storage records.
 // Only resolved controller actions, never narrator/player-supplied durations.
+import {isAdventureAction,adventureMinutes,emptyAdventure,advanceAdventure,adventureView} from './canonical-adventure.mjs';
 import {castCanon,castIdentities} from './world-cast.mjs';
 import {connections} from './world-connectivity.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
@@ -129,6 +130,7 @@ function resolveDialogue(a,history,relation,purchases,tick){
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
 function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false,riskStarted=false,merchantStarted=false){
+ if(a&&isAdventureAction(a.kind))return adventureMinutes(a);
  const marketAllowed=localMarkets.has(placeId)||(villageActive&&placeId===villa);
  if(a?.kind==='travel'||a?.kind==='travel-funded'){
   const route=origin===vado?routeFrom(placeId):null;
@@ -162,12 +164,14 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map();
+ let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map(),adventure=emptyAdventure();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
   tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
   if(tick>MAX)fail('límite de simulación');
-  if(a.kind==='travel'||a.kind==='travel-funded'){
+  if(isAdventureAction(a.kind)){
+   advanceAdventure(adventure,a,expected,s.locationId,placeId,tick);
+  }else if(a.kind==='travel'||a.kind==='travel-funded'){
    const route=routeFrom(placeId),funded=a.kind==='travel-funded';
    const legacyUnits=Math.ceil(route.minutes/DAY),required=funded?route.requiredSupplies:{grain:legacyUnits,water:legacyUnits};
    // Old journal actions retain their historical reservation-only semantics.
@@ -216,7 +220,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState};
+ return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState,adventure};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -317,6 +321,9 @@ export function gameplaySessionView(s,expected){
   scheduledPeople:present(place.id,tick).map(n=>({id:n.id,name:n.name,occupation:names.get(n.id).occupation})),
   // Schedules are previews at sub-day resolution. World-level social and economic facts close daily.
   remainingMinutes:MAX-tick});
+}
+export function gameplayAdventureView(s,expected){
+ const f=replayFacts(s,expected);return freeze(adventureView(f.adventure,s.locationId,f.placeId,MAX-f.tick));
 }
 // Player projection contains only heard exchanges and available intentions, not private context.
 export function gameplayDialogueView(s,expected){

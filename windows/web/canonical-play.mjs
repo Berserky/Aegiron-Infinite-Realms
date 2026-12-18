@@ -8,13 +8,45 @@ function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.
 function button(label,fn){const n=el('button',label);n.type='button';n.onclick=fn;return n}
 function message(t){$('status').textContent=t}
 function clear(){view=null;pendingImport=null;recovery=null;$('game').hidden=true;$('start').hidden=true;$('refresh').hidden=true;$('archive-actions').hidden=true;$('archive-export').hidden=true;$('archive-import-panel').hidden=true;$('archive-import').hidden=true;$('archive-recovery-panel').hidden=true;$('archive-recovery-confirm').checked=false;$('archive-file').value='';$('archive-preview').textContent=''}
-function lock(){for(const n of document.querySelectorAll('button,input'))n.disabled=busy;$('archive-recover').disabled=busy||!recovery||!$('archive-recovery-confirm').checked;$('archive-import').disabled=busy||!pendingImport}
+function lock(){for(const n of document.querySelectorAll('button,input,select'))n.disabled=busy;$('archive-recover').disabled=busy||!recovery||!$('archive-recovery-confirm').checked;$('archive-import').disabled=busy||!pendingImport}
 async function run(fn){if(busy)return;busy=true;lock();try{await fn()}catch{clear();$('refresh').hidden=!storage;message('No se pudo validar o guardar el estado. Consulta nuevamente; no se fuerza ninguna escritura.')}finally{busy=false;lock()}}
 function list(id,values,empty){$(id).replaceChildren(...(values.length?values:[empty]).map(t=>el('li',t)))}
+function renderAdventure(v){
+ const root=$('hero-profile'),panel=$('adventure-content'),a=v.adventure;
+ root.replaceChildren();panel.replaceChildren();
+ if(!a.hero){
+  if(!v.options.some(o=>o.kind==='hero-create-v1')){root.append(el('p','No queda tiempo para preparar una ficha en este escenario.'));return}
+  root.append(el('p','Vincula una ficha inicial a esta campaña. El motor asigna atributos mediante el método estándar y calcula salud y competencias según tu clase. No se importan las reglas ni el dinero del piloto.'));
+  const form=el('form'),name=el('input');name.id='canonical-hero-name';name.required=true;name.maxLength=60;name.autocomplete='off';
+  const field=(label,node)=>{const l=el('label',label);l.append(node);form.append(l);return node};
+  const select=(id,items)=>{const n=el('select');n.id=id;for(const i of items){const opt=el('option',i.name);opt.value=i.id;n.append(opt)}return n};
+  field('Nombre del héroe',name);
+  const species=field('Especie',select('canonical-hero-species',a.creation.species));
+  const className=field('Clase',select('canonical-hero-class',a.creation.classes.map(n=>({id:n,name:n}))));
+  const background=field('Trasfondo',select('canonical-hero-background',a.creation.backgrounds.map(n=>({id:n,name:n}))));
+  const submit=el('button','Preparar ficha · 15 min');submit.type='submit';submit.id='canonical-hero-create';form.append(submit);
+  form.onsubmit=e=>{e.preventDefault();if(!name.value.trim()){message('Escribe el nombre de tu héroe.');return}act({kind:'hero-create-v1',name:name.value.trim(),speciesId:species.value,className:className.value,background:background.value},v)};
+  root.append(form);return;
+ }
+ const h=a.hero,stats=el('div');stats.className='stats';
+ root.append(el('h3',h.name),el('p',h.species+' · '+h.className+' · '+h.background+' · Nivel '+h.level));
+ for(const [label,value] of [['Salud',h.hp+' / '+h.maxHp],['Defensa',h.ac],...Object.entries(h.abilities).map(([key,value])=>[a.abilityLabels[key],value])]){const n=el('div');n.append(el('small',label),el('strong',String(value)));stats.append(n)}
+ root.append(stats,el('p','Competencias: '+h.skills.join(', ')));
+ const e=a.encounter;panel.append(el('h3',e.title));
+ if(e.status==='unresolved'&&v.scene.location.id!==e.placeId)panel.append(el('p','La ribera está en Vado de Albor; debes regresar para afrontarla.'));
+ else if(e.status==='unresolved')panel.append(el('p',e.description));
+ const status={unresolved:'Pendiente',resolved:'Paso seguro descubierto',injured:'Retirada con heridas',withdrawn:'Abandonado'};
+ panel.append(el('p','Estado: '+status[e.status]));
+ for(const record of e.history){const row=el('div');row.className='entry';row.append(el('p',record.text));if(record.check){const c=record.check;row.append(el('p',c.skill+' · d20 '+c.natural+(c.bonus>=0?' + '+c.bonus:' − '+Math.abs(c.bonus))+' = '+c.total+' / CD '+c.dc+' · '+(c.success?'Éxito':'Fallo')))}if(record.damage)row.append(el('p','Daño recibido: '+record.damage+' PG.'));panel.append(row)}
+ const actions=el('div');actions.className='actions';
+ for(const o of v.options.filter(x=>x.kind.startsWith('albor-'))){const b=button(o.label+(o.skill?' · '+o.skill+' CD '+o.dc:'')+' · 15 min',()=>act({kind:o.kind},v));b.dataset.adventure=o.kind;actions.append(b)}
+ panel.append(actions);
+}
 function render(v){
  view=v;$('game').hidden=false;$('start').hidden=true;$('refresh').hidden=false;
  const s=v.scene,m=s.minuteOfDay;$('clock').textContent='Día '+s.day+' · '+String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
  $('location').textContent=s.location.name;$('wallet').textContent=v.wallet.copper+' cobres';$('revision').textContent=String(s.revision);
+ renderAdventure(v);
  $('remaining').textContent='Tiempo restante del candidato: '+s.remainingMinutes+' minutos.';
  list('people',s.scheduledPeople.map(p=>p.name+' — '+p.occupation),'Nadie disponible en este momento.');
  const dialogue=$('dialogue-options');dialogue.replaceChildren();

@@ -97,5 +97,24 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.match(await third.locator('#market').innerText(),/Incidencias activas/);
  assert.ok(await third.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await third.close();
- assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');
+ // New profile/encounter on a fresh, independent browser campaign. The old
+ // regression path above still uses the legacy journal without a hero profile.
+ const adventure=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
+ adventure.on('pageerror',e=>errors.push(e.message));adventure.on('request',r=>{if(!r.url().startsWith(base+'/'))external.push(r.url())});
+ await adventure.goto(base+'/canonical-play.html');
+ await adventure.locator('#campaign-id').fill('albor-0');await adventure.locator('#hero-id').fill('test');await adventure.locator('#open').click();await adventure.locator('#start').waitFor({state:'visible'});await adventure.locator('#start').click();
+ await adventure.locator('#canonical-hero-name').fill('Aren');await adventure.locator('#canonical-hero-class').selectOption('Guerrero');await adventure.locator('#canonical-hero-create').click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='1');
+ assert.match(await adventure.locator('#hero-profile').innerText(),/Aren/);assert.match(await adventure.locator('#hero-profile').innerText(),/12 \/ 12/);
+ await adventure.locator('[data-adventure="albor-survey-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='2');
+ assert.match(await adventure.locator('#adventure-content').innerText(),/d20 3 \+ 3 = 6 \/ CD 12 · Fallo/);
+ assert.equal(await adventure.locator('[data-adventure="albor-survey-v1"]').count(),0);
+ await adventure.locator('[data-adventure="albor-cross-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='3');
+ assert.match(await adventure.locator('#hero-profile').innerText(),/10 \/ 12/);assert.match(await adventure.locator('#adventure-content').innerText(),/Daño recibido: 2 PG/);assert.equal(await adventure.locator('[data-adventure]').count(),0);
+ await adventure.reload();await adventure.locator('#game').waitFor({state:'visible'});assert.match(await adventure.locator('#hero-profile').innerText(),/10 \/ 12/);assert.match(await adventure.locator('#adventure-content').innerText(),/d20 3 \+ 3 = 6 \/ CD 12 · Fallo/);
+ assert.equal(await adventure.locator('#wallet').innerText(),'100 cobres');assert.ok(await adventure.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'08-canonical-adventure.png'),fullPage:true});
+ await adventure.close();
+
+ assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero and persistent hazard');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

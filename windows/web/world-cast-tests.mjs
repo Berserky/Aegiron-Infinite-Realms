@@ -1944,3 +1944,82 @@ test('W08.5 merchant: local activation, quote display and archive persistence wi
  assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
  assert.deepEqual((await candidateView(target)).market,v.market);
 });
+
+// W08.5.19a: canonical hero and a non-combat exploration hazard.
+const alborIdentity=n=>({campaignId:'campaign:albor-'+n,heroId:'hero:test'});
+const alborHero={kind:'hero-create-v1',name:'Aren',speciesId:'species:humano',className:'Guerrero',background:'Forastero'};
+async function alborStart(n){
+ const identity=alborIdentity(n),storage=usStorage();
+ assert.equal((await startCanonicalScenario(storage,identity,canonicalScenario.id)).status,'committed');
+ const view=()=>candidateView(storage,identity),step=async action=>executeCanonicalScenario(storage,identity,controllerCommand(await view(),action));
+ return {identity,storage,view,step};
+}
+test('W08.5.19a hero: old journals remain valid; profile derived once from creator and independent of wallet/pilot',async()=>{
+ const a=await alborStart(0);await a.step({kind:'wait-hour'});
+ const old=await a.view(),before=await a.storage.read();
+ assert.equal(old.adventure.hero,null);
+ assert.ok(old.options.some(o=>o.kind==='hero-create-v1'));
+ for(const action of [{...alborHero,hp:999},{...alborHero,speciesId:'species:unknown'},{...alborHero,className:'???'},{...alborHero,name:' '},{kind:'albor-survey-v1'}])assert.equal((await a.step(action)).status,'rejected');
+ assert.equal(await a.storage.read(),before);
+ assert.equal((await a.step(alborHero)).status,'committed');
+ const v=await a.view(),h=v.adventure.hero;
+ assert.deepEqual(h.abilities,{STR:15,CON:14,DEX:13,WIS:12,CHA:10,INT:8});
+ assert.equal(h.hp,12);assert.equal(h.maxHp,12);assert.equal(h.ac,16);assert.deepEqual(h.skills,['Atletismo','Percepción']);
+ assert.equal(v.scene.tick,old.scene.tick+15);assert.deepEqual(v.wallet,old.wallet);assert.equal((await a.step(alborHero)).status,'rejected');
+ const b=await alborStart(1);assert.equal((await b.view()).adventure.hero,null);
+ assert.equal((await b.step({...alborHero,className:'Mago'})).status,'committed');
+ assert.notDeepEqual((await b.view()).adventure.hero.abilities,h.abilities);
+ assert.deepEqual((await a.view()).adventure.hero,h);
+});
+test('W08.5.19a encounter: failed survey enables alternative; injuries are persistent, no second attempt or fake result',async()=>{
+ const a=await alborStart(0);await a.step(alborHero);
+ const before=await a.view(),cmd=controllerCommand(before,{kind:'albor-survey-v1'});
+ assert.equal((await a.step({kind:'albor-survey-v1',natural:20})).status,'rejected');
+ assert.equal((await executeCanonicalScenario(a.storage,a.identity,cmd)).status,'committed');
+ assert.equal((await executeCanonicalScenario(a.storage,a.identity,cmd)).status,'conflict');
+ let v=await a.view(),e=v.adventure.encounter;
+ assert.equal(e.status,'unresolved');assert.deepEqual(e.history[0].check,{skill:'Percepción',natural:3,bonus:3,total:6,dc:12,success:false});
+ assert.ok(!v.options.some(o=>o.kind==='albor-survey-v1'));assert.ok(v.options.some(o=>o.kind==='albor-cross-v1'));
+ assert.equal((await a.step({kind:'albor-survey-v1'})).status,'rejected');
+ assert.equal((await a.step({kind:'albor-cross-v1'})).status,'committed');
+ v=await a.view();e=v.adventure.encounter;assert.equal(e.status,'injured');assert.equal(e.history[1].check.success,false);assert.equal(e.history[1].damage,2);
+ assert.equal(v.adventure.hero.hp,before.adventure.hero.hp-2);assert.deepEqual(v.wallet,before.wallet);
+ assert.ok(!v.options.some(o=>o.kind.startsWith('albor-')));
+ assert.equal((await a.step({kind:'albor-cross-v1'})).status,'rejected');
+ await a.step({kind:'rest-time'});assert.equal((await a.view()).adventure.hero.hp,v.adventure.hero.hp);
+ const ex=await exportCanonicalCampaign(a.storage,a.identity),info=await canonicalArchiveInfo(ex.raw,a.identity),copy=usStorage();
+ assert.equal((await importCanonicalCampaign(copy,a.identity,ex.raw,info.token)).status,'committed');
+ assert.deepEqual((await candidateView(copy,a.identity)).adventure,(await a.view()).adventure);
+});
+test('W08.5.19a encounter: successful survey and voluntary withdrawal have distinct terminal outcomes',async()=>{
+ const a=await alborStart(1);await a.step(alborHero);await a.step({kind:'albor-survey-v1'});
+ let v=await a.view();assert.equal(v.adventure.encounter.status,'resolved');assert.equal(v.adventure.encounter.history[0].check.success,true);assert.equal(v.adventure.hero.hp,v.adventure.hero.maxHp);
+ assert.equal((await a.step({kind:'albor-withdraw-v1'})).status,'rejected');
+ const b=await alborStart(0);await b.step(alborHero);await b.step({kind:'albor-withdraw-v1'});
+ v=await b.view();assert.equal(v.adventure.encounter.status,'withdrawn');assert.equal(v.adventure.encounter.history[0].check,null);assert.equal(v.adventure.hero.hp,v.adventure.hero.maxHp);
+ assert.equal((await b.step({kind:'albor-survey-v1'})).status,'rejected');
+});
+test('W08.5.19a encounter: CAS failure, concurrent action and recovery cannot manufacture a new roll',async()=>{
+ const a=await alborStart(0);await a.step(alborHero);
+ const v=await a.view(),cmd=controllerCommand(v,{kind:'albor-survey-v1'}),raw=await a.storage.read();
+ const broken={read:a.storage.read,compareAndSwap:async()=>{throw Error('disk')}};
+ assert.equal((await executeCanonicalScenario(broken,a.identity,cmd)).status,'write-failed');assert.equal(await a.storage.read(),raw);
+ const results=await Promise.all([executeCanonicalScenario(a.storage,a.identity,cmd),executeCanonicalScenario(a.storage,a.identity,cmd)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),['committed','conflict']);
+ const prior=await a.view(),slots=JSON.parse(await a.storage.read());slots.primary='damaged';a.storage.replace(JSON.stringify(slots));
+ const info=await canonicalArchiveInfo(await a.storage.read(),a.identity);
+ assert.equal(info.status,'recovery');assert.equal((await recoverCanonicalCampaign(a.storage,a.identity,info.revision,info.token)).status,'committed');
+ assert.equal((await a.step({kind:'albor-survey-v1'})).status,'committed');
+ assert.deepEqual((await a.view()).adventure,prior.adventure);
+});
+test('W08.5.19a encounter: cannot explore remotely, and the original journal continues to control time',async()=>{
+ const a=await alborStart(0);await a.step(alborHero);
+ for(const commodityId of ['grain','water']){const v=await a.view(),q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId===commodityId);
+ assert.equal((await a.step({kind:'market-buy',commodityId,quantity:v.travel.routes[0].requiredSupplies[commodityId],maxUnitCopper:q.unitCopper})).status,'committed');}
+ assert.equal((await a.step(travelIntent(travelVilla))).status,'committed');
+ const v=await a.view();assert.equal(v.scene.location.id,travelVilla);assert.equal(v.adventure.encounter.status,'unresolved');
+ assert.ok(!v.options.some(o=>o.kind.startsWith('albor-')));
+ assert.equal((await a.step({kind:'albor-cross-v1'})).status,'rejected');
+ assert.equal((await a.step(travelIntent(localMarketPlace))).status,'committed');
+ assert.ok((await a.view()).options.some(o=>o.kind==='albor-cross-v1'));
+});

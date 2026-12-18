@@ -1,5 +1,6 @@
 // W08.5: explicit canonical local scenario candidate; NOT a global atlas activation.
 // Uses the existing journal and controller, not a second gameplay engine.
+import {isAdventureAction} from './canonical-adventure.mjs';
 import {castCanon} from './world-cast.mjs';
 import {openWorldStorage} from './world-storage.mjs';
 import {startGameplaySession,inspectGameplaySession,exportGameplaySession,importGameplaySession,recoverGameplaySession,candidateTravelRoutes} from './gameplay-session.mjs';
@@ -10,7 +11,7 @@ const place=castCanon.locations.find(p=>p.id===placeId);
 if(!place||place.kind!=='city'||place.parentId!==null)throw Error('Escenario canónico incompatible');
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const labels=Object.freeze({'wait-quarter':'Esperar 15 minutos','wait-hour':'Esperar una hora','rest-time':'Dejar pasar ocho horas (sin curación)','dialogue-choice':'Dialogar','market-buy':'Comprar mercancía','market-sell':'Vender mercancía','market-access':'Acceder al mercado de Villa','market-supply':'Activar abastecimiento del puesto','market-risk':'Activar incidencias en los próximos envíos','market-merchant':'Contratar a Porteadores del Vado','travel':'Viajar','faction-apply':'Solicitar ingreso','faction-withdraw':'Retirar solicitud','faction-resign':'Renunciar'});
-export const canonicalScenario=freeze({id:'scenario:vado-albor-local-v1',placeId,canonVersion:castCanon.canonVersion,name:place.name,status:'candidate',description:'Los mercados experimentales de Vado de Albor y Villa de Valdoria permiten comprar y vender mercancías con una sola cartera; el acceso a Villa requiere viajar. Sus habitantes tienen horarios propios. Las decisiones económicas, institucionales y sociales se registran en esta campaña.',capabilities:['time','market-buy','market-sell','local-membership','maela-dialogue','candidate-travel','village-supply','village-route-risk','village-merchant'],routes:candidateTravelRoutes});
+export const canonicalScenario=freeze({id:'scenario:vado-albor-local-v1',placeId,canonVersion:castCanon.canonVersion,name:place.name,status:'candidate',description:'Vado de Albor y Villa de Valdoria: un primer territorio experimental. Prepara tu héroe, explora el peligro de la ribera y elige cómo afrontarlo. Las decisiones y sus consecuencias quedan en esta campaña; el comercio es opcional.',capabilities:['time','market-buy','market-sell','local-membership','maela-dialogue','candidate-travel','village-supply','village-route-risk','village-merchant','canonical-hero-v1','albor-riverbank-v1'],routes:candidateTravelRoutes});
 export function canonicalScenarioStorageKey(identity){
  if(!identity||Object.getPrototypeOf(identity)!==Object.prototype||Object.keys(identity).length!==2||!Object.hasOwn(identity,'campaignId')||!Object.hasOwn(identity,'heroId')||typeof identity.campaignId!=='string'||!/^campaign:[a-zA-Z0-9][a-zA-Z0-9:_-]{0,118}$/.test(identity.campaignId)||typeof identity.heroId!=='string'||!/^hero:[a-z0-9][a-z0-9-]{0,79}$/.test(identity.heroId))throw Error('Identidad de escenario inválida');
  // Campaign key, not hero key: another hero cannot open a second journal for the same campaign.
@@ -25,7 +26,7 @@ export async function startCanonicalScenario(storage,identity,scenarioId){
  const r=await startGameplaySession(storage,identity,placeId);
  return {status:r.status};
 }
-function allowed(option){return !!option&&Object.hasOwn(labels,option.kind)}
+function allowed(option){return !!option&&(Object.hasOwn(labels,option.kind)||isAdventureAction(option.kind))}
 export async function canonicalScenarioView(storage,identity){
  canonicalScenarioStorageKey(identity);
  const r=await gameplayControllerView(storage,identity);
@@ -34,7 +35,7 @@ export async function canonicalScenarioView(storage,identity){
  if(v.scene.originId!==placeId)return {status:'incompatible'};
  // A local candidate may be used by the future candidate UI. The atlas remains planned.
  // Only structured Maela dialogue is authorized; generic talk remains excluded.
- return {status:'ready',view:freeze({mode:'canonical-candidate',scenario:canonicalScenario,snapshot:v.snapshot,scene:v.scene,market:v.market,wallet:v.wallet,travel:v.travel,institutions:v.institutions,dialogue:v.dialogue,commitments:v.commitments,options:v.options.filter(allowed).map(o=>({...o,label:o.kind==='dialogue-choice'?o.label:labels[o.kind]}))})};
+ return {status:'ready',view:freeze({mode:'canonical-candidate',scenario:canonicalScenario,snapshot:v.snapshot,scene:v.scene,market:v.market,wallet:v.wallet,travel:v.travel,institutions:v.institutions,dialogue:v.dialogue,commitments:v.commitments,adventure:v.adventure,options:v.options.filter(allowed).map(o=>({...o,label:o.kind==='dialogue-choice'||isAdventureAction(o.kind)?o.label:labels[o.kind]}))})};
 }
 export async function executeCanonicalScenario(storage,identity,command){
  canonicalScenarioStorageKey(identity);
@@ -50,7 +51,7 @@ export async function executeCanonicalScenario(storage,identity,command){
 // The checksum detects corruption; it is not a signature or anti-cheat mechanism.
 export const canonicalArchiveMaxBytes=500000;
 const scenarioActions=new Set([...Object.keys(labels),'travel-funded']);
-function compatible(s){return s.locationId===placeId&&s.actions.every(a=>scenarioActions.has(a.kind))}
+function compatible(s){return s.locationId===placeId&&s.actions.every(a=>(scenarioActions.has(a.kind)||isAdventureAction(a.kind)))}
 async function archiveToken(raw){return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,'0')).join('')}
 export async function canonicalArchiveInfo(raw,identity){
  canonicalScenarioStorageKey(identity);
