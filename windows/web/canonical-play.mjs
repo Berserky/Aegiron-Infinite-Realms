@@ -12,8 +12,9 @@ function lock(){for(const n of document.querySelectorAll('button,input,select'))
 async function run(fn){if(busy)return;busy=true;lock();try{await fn()}catch{clear();$('refresh').hidden=!storage;message('No se pudo validar o guardar el estado. Consulta nuevamente; no se fuerza ninguna escritura.')}finally{busy=false;lock()}}
 function list(id,values,empty){$(id).replaceChildren(...(values.length?values:[empty]).map(t=>el('li',t)))}
 function renderAdventure(v){
- const root=$('hero-profile'),panel=$('adventure-content'),a=v.adventure;
- root.replaceChildren();panel.replaceChildren();
+ const root=$('hero-profile'),panel=$('adventure-content'),duel=$('duel-content'),a=v.adventure;
+ root.replaceChildren();panel.replaceChildren();duel.replaceChildren();
+ for(const section of document.querySelectorAll('[data-outside-combat]'))section.hidden=a.exclusive;
  if(!a.hero){
   if(!v.options.some(o=>o.kind==='hero-create-v1')){root.append(el('p','No queda tiempo para preparar una ficha en este escenario.'));return}
   root.append(el('p','Vincula una ficha inicial a esta campaña. El motor asigna atributos mediante el método estándar y calcula salud y competencias según tu clase. No se importan las reglas ni el dinero del piloto.'));
@@ -41,6 +42,41 @@ function renderAdventure(v){
  const actions=el('div');actions.className='actions';
  for(const o of v.options.filter(x=>x.kind.startsWith('albor-'))){const b=button(o.label+(o.skill?' · '+o.skill+' CD '+o.dc:'')+' · 15 min',()=>act({kind:o.kind},v));b.dataset.adventure=o.kind;actions.append(b)}
  panel.append(actions);
+ renderDuel(v,duel);
+}
+function renderDuel(v,root){
+ const d=v.adventure.duel;if(!d)return;
+ root.append(el('h3','Duelo con '+d.name),el('p',d.description));
+ const statuses={pending:'Sin comenzar',active:'En combate',declined:'Declinado',won:'Victoria',yielded:'Rendición',defeated:'Derrota',draw:'Empate por límite de rondas'};
+ root.append(el('p','Estado: '+statuses[d.status]));
+ if(d.status==='pending'&&!v.options.some(o=>o.kind==='sira-duel-start-v1')){
+  root.append(el('p','Sira propone el duelo durante su horario de atención si quedan suficientes minutos. Puedes continuar sin combatir.'));
+ }
+ if(d.status!=='pending'&&d.status!=='declined'){
+  const grid=el('div');grid.className='stats duel-health';
+  for(const [label,hp,max] of [[v.adventure.hero.name,v.adventure.hero.hp,v.adventure.hero.maxHp],[d.name,d.opponentHp,d.maxOpponentHp]]){
+   const box=el('div');box.append(el('small',label),el('strong',hp+' / '+max+' PG'));const meter=el('progress');meter.max=max;meter.value=hp;meter.setAttribute('aria-label','Salud de '+label);box.append(meter);grid.append(box);
+  }
+  root.append(grid,el('p','Rondas completadas: '+d.round+' / '+d.maxRounds));
+ }
+ if(d.status==='active'){
+  root.append(el('p','Sira se adapta si repites el mismo ataque (+2 a su defensa). Alternar estrategias puede abrir oportunidades. Cubrirte prepara +2 al siguiente ataque.'));
+  if(d.focus)root.append(el('p','Contraataque preparado: +2 al siguiente golpe.'));
+ }
+ if(d.status==='defeated')root.append(el('p',d.recovered?'Recobraste el sentido. La derrota sigue en el historial.':'Necesitas recobrar el sentido antes de volver a viajar o realizar otras acciones.'));
+ const options=el('div');options.className='actions';
+ for(const o of v.options.filter(x=>x.kind.startsWith('sira-duel-'))){const b=button(o.label,()=>act({kind:o.kind},v));b.dataset.duel=o.kind;options.append(b)}
+ root.append(options);
+ for(const r of d.history.slice().reverse()){
+  const row=el('div');row.className='entry';if(r.round)row.append(el('h4','Ronda '+r.round));row.append(el('p',r.text));
+  for(const [name,strike] of [['Tu ataque',r.player],[d.name,r.opponent]]){
+   if(!strike)continue;
+   const bonus=strike.bonus>=0?' + '+strike.bonus:' − '+Math.abs(strike.bonus);
+   row.append(el('p',name+': d20 '+strike.natural+bonus+' = '+strike.total+' / defensa '+strike.defense+' · '+(strike.hit?(strike.critical?'Crítico · ':'Impacto · ')+strike.damage+' PG':'Fallo')));
+  }
+  if(r.round)row.append(el('p','PG tras la ronda: héroe '+r.heroHp+' · adversaria '+r.opponentHp));
+  root.append(row);
+ }
 }
 function render(v){
  view=v;$('game').hidden=false;$('start').hidden=true;$('refresh').hidden=false;

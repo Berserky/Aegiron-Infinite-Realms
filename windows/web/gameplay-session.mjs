@@ -1,7 +1,7 @@
 // W08.5 temporal gameplay candidate. One authoritative journal, one CAS per action.
 // Independent preview namespace; no migration of pilot or W08.4 storage records.
 // Only resolved controller actions, never narrator/player-supplied durations.
-import {isAdventureAction,adventureMinutes,emptyAdventure,advanceAdventure,adventureView} from './canonical-adventure.mjs';
+import {isAdventureAction,adventureMinutes,emptyAdventure,advanceAdventure,adventureView,exclusiveAdventure} from './canonical-adventure.mjs';
 import {castCanon,castIdentities} from './world-cast.mjs';
 import {connections} from './world-connectivity.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
@@ -167,10 +167,11 @@ function replayFacts(s,expected){
  let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map(),adventure=emptyAdventure();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
+  if(exclusiveAdventure(adventure)&&!isAdventureAction(a?.kind))fail("debes resolver el duelo o recuperarte antes de otra acción");
   tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
   if(tick>MAX)fail('límite de simulación');
   if(isAdventureAction(a.kind)){
-   advanceAdventure(adventure,a,expected,s.locationId,placeId,tick);
+   advanceAdventure(adventure,a,expected,s.locationId,placeId,tick,MAX-departure);
   }else if(a.kind==='travel'||a.kind==='travel-funded'){
    const route=routeFrom(placeId),funded=a.kind==='travel-funded';
    const legacyUnits=Math.ceil(route.minutes/DAY),required=funded?route.requiredSupplies:{grain:legacyUnits,water:legacyUnits};
@@ -323,7 +324,7 @@ export function gameplaySessionView(s,expected){
   remainingMinutes:MAX-tick});
 }
 export function gameplayAdventureView(s,expected){
- const f=replayFacts(s,expected);return freeze(adventureView(f.adventure,s.locationId,f.placeId,MAX-f.tick));
+ const f=replayFacts(s,expected);return freeze(adventureView(f.adventure,s.locationId,f.placeId,MAX-f.tick,f.tick));
 }
 // Player projection contains only heard exchanges and available intentions, not private context.
 export function gameplayDialogueView(s,expected){

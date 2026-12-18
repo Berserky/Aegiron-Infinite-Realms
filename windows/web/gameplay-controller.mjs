@@ -31,7 +31,7 @@ function project(s,identity,snapshot){
   }
   if(local.remainingActs>0)for(const f of local.institutions)for(const kind of f.actions)options.push({kind,factionId:f.id,minutes:15});
  }
- return freeze({mode:'preview',snapshot,scene,market,wallet,travel,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,adventure,options});
+ return freeze({mode:'preview',snapshot,scene,market,wallet,travel,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,adventure,options:adventure.exclusive?adventure.options:options});
 }
 export async function gameplayControllerView(storage,identity){
  const raw=await storage.read(),loaded=await inspectGameplaySession(raw,identity);

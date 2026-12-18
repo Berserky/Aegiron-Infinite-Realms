@@ -2023,3 +2023,82 @@ test('W08.5.19a encounter: cannot explore remotely, and the original journal con
  assert.equal((await a.step(travelIntent(localMarketPlace))).status,'committed');
  assert.ok((await a.view()).options.some(o=>o.kind==='albor-cross-v1'));
 });
+
+// W08.5.19b: one scoped, consensual tactical opponent tied to canonical Sira.
+import {emptyAdventure,advanceAdventure,adventureOptions,exclusiveAdventure} from './canonical-adventure.mjs';
+const duelOrigin='place:vado-albor',duelVilla='place:valdoria-villa',duelStart='sira-duel-start-v1',duelForce='sira-duel-force-v1',duelAgile='sira-duel-agile-v1',duelGuard='sira-duel-guard-v1',duelYield='sira-duel-yield-v1',duelRecover='sira-duel-recover-v1',duelDecline='sira-duel-decline-v1';
+function duelFixture(n,cls='Guerrero'){
+ const state=emptyAdventure(),identity={campaignId:'campaign:sira-'+n,heroId:'hero:test'};let tick=600;
+ advanceAdventure(state,{...alborHero,className:cls},identity,duelOrigin,duelOrigin,15,20160);
+ const step=kind=>{const minutes=kind===duelRecover?60:15;advanceAdventure(state,{kind},identity,duelOrigin,duelVilla,tick+minutes,20160-tick);tick+=minutes;return state};
+ return {state,identity,step};
+}
+test('W08.5.19b duel: only appropriate location, schedule, horizon, explicit consent and single terminal refusal',()=>{
+ const {state,step}=duelFixture(0);
+ for(const [loc,remaining,tick] of [[duelOrigin,1000,600],[duelVilla,1000,599],[duelVilla,1000,750],[duelVilla,164,600],[duelVilla,1000,840]])assert.ok(!adventureOptions(state,duelOrigin,loc,remaining,tick).some(x=>x.kind===duelStart));
+ assert.ok(adventureOptions(state,duelOrigin,duelVilla,165,600).some(x=>x.kind===duelStart));
+ assert.ok(adventureOptions(state,duelOrigin,duelVilla,165,600).some(x=>x.kind===duelDecline));
+ step(duelDecline);assert.equal(state.duel.status,'declined');assert.equal(state.hero.hp,state.hero.maxHp);
+ assert.throws(()=>step(duelStart),/no autorizada/);assert.throws(()=>step(duelDecline),/no autorizada/);
+});
+test('W08.5.19b duel: STR/DEX tactics, adaptation, guard/focus and deterministic independent actors',()=>{
+ const a=duelFixture(0),b=duelFixture(0);for(const x of [a,b])x.step(duelStart);
+ a.step(duelForce);b.step(duelAgile);
+ const first=a.state.duel.history.at(-1),alternative=b.state.duel.history.at(-1);
+ assert.equal(first.player.natural,alternative.player.natural);assert.equal(first.opponent?.natural,alternative.opponent?.natural);
+ assert.equal(first.player.bonus,4);assert.equal(alternative.player.bonus,3);assert.equal(alternative.opponent.defense,first.opponent.defense+2);
+ a.step(duelForce);assert.equal(a.state.duel.history.at(-1).player.defense,15);
+ const g=duelFixture(0);g.step(duelStart);g.step(duelGuard);
+ assert.equal(g.state.duel.history.at(-1).player,null);assert.equal(g.state.duel.history.at(-1).opponent.defense,g.state.hero.ac+4);assert.equal(g.state.duel.focus,true);
+ g.step(duelForce);assert.equal(g.state.duel.history.at(-1).player.bonus,6);assert.equal(g.state.duel.focus,false);
+ const same=duelFixture(0);same.step(duelStart);same.step(duelGuard);same.step(duelForce);assert.deepEqual(same.state,g.state);
+});
+test('W08.5.19b duel: victory, actual defeat, one-time recovery, surrender and time-bound draw',()=>{
+ const a=duelFixture(1);a.step(duelStart);a.step(duelForce);assert.equal(a.state.duel.status,'won');assert.equal(a.state.duel.opponentHp,0);assert.equal(a.state.duel.history.at(-1).opponent,null);
+ assert.throws(()=>a.step(duelForce),/no autorizada/);assert.throws(()=>a.step(duelStart),/no autorizada/);
+ const b=duelFixture(0);b.step(duelStart);while(b.state.duel.status==='active')b.step(duelForce);
+ assert.equal(b.state.duel.status,'defeated');assert.equal(b.state.hero.hp,0);assert.equal(exclusiveAdventure(b.state),true);
+ assert.throws(()=>b.step(duelStart),/no autorizada/);b.step(duelRecover);assert.equal(b.state.hero.hp,1);assert.equal(b.state.duel.status,'defeated');assert.equal(exclusiveAdventure(b.state),false);assert.throws(()=>b.step(duelRecover),/no autorizada/);
+ const c=duelFixture(0);c.step(duelStart);c.step(duelForce);const hp=c.state.hero.hp,other=c.state.duel.opponentHp;c.step(duelYield);assert.equal(c.state.duel.status,'yielded');assert.equal(c.state.hero.hp,hp);assert.equal(c.state.duel.opponentHp,other);
+ const d=duelFixture(6);d.step(duelStart);while(d.state.duel.status==='active')d.step(duelForce);assert.equal(d.state.duel.status,'draw');assert.equal(d.state.duel.round,6);assert.ok(d.state.hero.hp>0&&d.state.duel.opponentHp>0);
+});
+async function reachSira(n){
+ const a=await alborStart(n);await a.step(alborHero);
+ assert.equal((await a.step({kind:duelStart})).status,'rejected');
+ for(const commodityId of ['grain','water']){const v=await a.view(),q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId===commodityId);
+ assert.equal((await a.step({kind:'market-buy',commodityId,quantity:v.travel.routes[0].requiredSupplies[commodityId],maxUnitCopper:q.unitCopper})).status,'committed');}
+ assert.equal((await a.step(travelIntent(travelVilla))).status,'committed');
+ assert.equal((await a.step({kind:duelStart})).status,'rejected'); // arrival at night
+ await a.step({kind:'rest-time'});
+ for(let i=0;i<3;i++)await a.step({kind:'wait-hour'});
+ await a.step({kind:'wait-quarter'});
+ const v=await a.view();assert.equal(v.scene.minuteOfDay,600);assert.ok(v.options.some(o=>o.kind===duelStart));assert.equal(v.market,null);return a;
+}
+test('W08.5.19b duel: genuine controller CAS, rejection of remote/tampered/other actions, journal transfer and recovery',async()=>{
+ const a=await reachSira(0),before=await a.view();
+ assert.equal((await a.step({kind:duelStart,hp:999})).status,'rejected');
+ assert.equal((await a.step({kind:duelStart})).status,'committed');
+ let v=await a.view();assert.equal(v.adventure.duel.status,'active');assert.equal(v.adventure.duel.opponentId,'npc:sira');assert.equal(v.adventure.exclusive,true);
+ assert.deepEqual(v.options.map(x=>x.kind),[duelForce,duelAgile,duelGuard,duelYield]);
+ const raw=await a.storage.read();for(const x of [{kind:'wait-hour'},travelIntent(duelOrigin),{kind:duelForce,roll:20},{kind:'market-access'}])assert.equal((await a.step(x)).status,'rejected');
+ await assert.rejects(commitGameplaySession(a.storage,a.identity,{kind:'wait-hour'},v.scene.revision),/duelo/);assert.equal(await a.storage.read(),raw);
+ const cmd=controllerCommand(v,{kind:duelGuard}),bad={read:a.storage.read,compareAndSwap:async()=>{throw Error('disk')}};
+ assert.equal((await executeCanonicalScenario(bad,a.identity,cmd)).status,'write-failed');
+ const result=await Promise.all([executeCanonicalScenario(a.storage,a.identity,cmd),executeCanonicalScenario(a.storage,a.identity,cmd)]);assert.deepEqual(result.map(x=>x.status).sort(),['committed','conflict']);
+ v=await a.view();assert.equal(v.adventure.duel.round,1);assert.equal(v.adventure.duel.focus,true);assert.deepEqual(v.wallet,before.wallet);
+ const slots=JSON.parse(await a.storage.read());slots.primary='damaged';a.storage.replace(JSON.stringify(slots));
+ const info=await canonicalArchiveInfo(await a.storage.read(),a.identity);assert.equal(info.status,'recovery');
+ assert.equal((await recoverCanonicalCampaign(a.storage,a.identity,info.revision,info.token)).status,'committed');assert.equal((await a.step({kind:duelGuard})).status,'committed');
+ assert.deepEqual((await a.view()).adventure,v.adventure);
+ const ex=await exportCanonicalCampaign(a.storage,a.identity),archive=await canonicalArchiveInfo(ex.raw,a.identity),copy=usStorage();
+ assert.equal((await importCanonicalCampaign(copy,a.identity,ex.raw,archive.token)).status,'committed');assert.deepEqual((await candidateView(copy,a.identity)).adventure,v.adventure);
+ await a.step({kind:duelYield});const end=await a.view();assert.equal(end.adventure.duel.status,'yielded');assert.equal(end.adventure.exclusive,false);assert.ok(end.options.some(o=>o.kind==='wait-hour'));assert.equal((await a.step({kind:duelStart})).status,'rejected');
+});
+test('W08.5.19b duel: defeat is an exclusive journal state, recovery is finite and preserves the loss',async()=>{
+ const a=await reachSira(13);await a.step({kind:duelStart});await a.step({kind:duelForce});await a.step({kind:duelForce});
+ const v=await a.view();assert.equal(v.adventure.duel.status,'defeated');assert.equal(v.adventure.hero.hp,0);assert.deepEqual(v.options.map(x=>x.kind),[duelRecover]);
+ assert.equal((await a.step({kind:'wait-hour'})).status,'rejected');assert.equal((await a.step(travelIntent(duelOrigin))).status,'rejected');
+ assert.equal((await a.step({kind:duelRecover})).status,'committed');
+ const after=await a.view();assert.equal(after.scene.tick,v.scene.tick+60);assert.equal(after.adventure.hero.hp,1);assert.equal(after.adventure.duel.status,'defeated');assert.equal(after.adventure.exclusive,false);assert.deepEqual(after.wallet,v.wallet);
+ assert.equal((await a.step({kind:duelRecover})).status,'rejected');assert.equal((await a.step({kind:duelStart})).status,'rejected');
+});

@@ -114,7 +114,27 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await adventure.reload();await adventure.locator('#game').waitFor({state:'visible'});assert.match(await adventure.locator('#hero-profile').innerText(),/10 \/ 12/);assert.match(await adventure.locator('#adventure-content').innerText(),/d20 3 \+ 3 = 6 \/ CD 12 · Fallo/);
  assert.equal(await adventure.locator('#wallet').innerText(),'100 cobres');assert.ok(await adventure.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'08-canonical-adventure.png'),fullPage:true});
+ // Reach the existing Villa route, without activating its market or supply chain.
+ for(const [name,rev] of [['Grano',4],['Agua',5]]){
+  await adventure.getByRole('spinbutton',{name:'Cantidad de '+name,exact:true}).fill('6');
+  await adventure.getByRole('button',{name:'Comprar '+name,exact:true}).click();
+  await adventure.waitForFunction(r=>document.getElementById('revision').textContent===String(r),rev);
+ }
+ await adventure.getByRole('button',{name:'Viajar a Villa de Valdoria',exact:true}).click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='6',{},{timeout:60000});
+ assert.equal(await adventure.locator('[data-duel="sira-duel-start-v1"]').count(),0);
+ await adventure.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='7',{},{timeout:60000});
+ for(let rev=8;rev<=10;rev++){await adventure.getByRole('button',{name:'Esperar una hora',exact:true}).click();await adventure.waitForFunction(r=>document.getElementById('revision').textContent===String(r),rev,{timeout:60000})}
+ await adventure.locator('[data-duel="sira-duel-start-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='11',{},{timeout:60000});
+ assert.match(await adventure.locator('#duel-content').innerText(),/En combate/);assert.equal(await adventure.locator('[data-outside-combat]').first().isVisible(),false);
+ await adventure.locator('[data-duel="sira-duel-guard-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='12',{},{timeout:60000});
+ let duelText=await adventure.locator('#duel-content').innerText();assert.match(duelText,/Ronda 1/);assert.match(duelText,/Contraataque preparado/);
+ await adventure.reload();await adventure.locator('#game').waitFor({state:'visible',timeout:60000});assert.equal(await adventure.locator('#duel-content').innerText(),duelText);assert.equal(await adventure.locator('[data-outside-combat]').first().isVisible(),false);
+ await adventure.locator('[data-duel="sira-duel-yield-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='13',{},{timeout:60000});
+ assert.match(await adventure.locator('#duel-content').innerText(),/Rendición/);assert.equal(await adventure.locator('[data-outside-combat]').first().isVisible(),true);assert.equal(await adventure.locator('[data-duel="sira-duel-start-v1"]').count(),0);
+ if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'09-canonical-duel.png'),fullPage:true});
  await adventure.close();
 
- assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero and persistent hazard');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero, persistent hazard and tactical duel');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
