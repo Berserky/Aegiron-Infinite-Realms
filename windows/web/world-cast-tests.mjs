@@ -1859,3 +1859,88 @@ test('W08.5 route risks: local controller activation, immutable archive and play
  assert.equal((await importCanonicalCampaign(target,identity,archive.raw,info.token)).status,'committed');
  assert.deepEqual((await candidateView(target,identity)).market,observed.market);
 });
+
+// W08.5 increment 18: one autonomous operator, real trade and service fees, escrow conserved.
+function merchantWorld(campaignId,enable=true){
+ const d=villageSupplyDay();Object.assign(d.economy,{villageSupplyStart:true,villageRiskStart:true,...(enable?{villageMerchantStart:true}:{})});
+ return uwStep(createUnifiedWorld(campaignId,'hero:berserky'),[d]);
+}
+const merchantRow=(world,id)=>world.economy.markets.economy.accounts.find(a=>a.id===id);
+test('W08.5 merchant: funded purchase, route service, escrow and finite stock; no generated currency',()=>{
+ const start=merchantWorld('campaign:risk-2'),v=unifiedWorldView(start),legacy=unifiedWorldView(merchantWorld('campaign:risk-2',false)),sh=riskCargo(v),c=sh.merchant;
+ assert.equal(sh.status,'in-transit');assert.equal(c.quantity,4);assert.equal(c.feeCopper,10);assert.equal(c.costCopper,c.goodsCopper+c.feeCopper);
+ assert.equal(c.profitCopper,null);assert.equal(c.revenueCopper,null);assert.equal(c.escrowCopper,c.estimatedRevenue);
+ const capital=merchantRow(v,'merchant:val-villa').copper;
+ assert.equal(capital,150-c.costCopper);
+ assert.equal(merchantRow(v,'market:val').copper,merchantRow(legacy,'market:val').copper-150+c.goodsCopper);
+ assert.equal(merchantRow(v,'reserve:val').copper,merchantRow(legacy,'reserve:val').copper+c.feeCopper);
+ assert.equal(merchantRow(v,'market:val-villa').copper,merchantRow(legacy,'market:val-villa').copper-c.escrowCopper);
+ assert.equal(v.economy.markets.economy.totalCopper,legacy.economy.markets.economy.totalCopper);
+ assert.equal(v.economy.markets.economy.totalCopper,v.economy.markets.economy.accounts.reduce((n,a)=>n+a.copper,0)+v.economy.markets.economy.escrowCopper);
+ assert.deepEqual(v.economy.markets.economy.totalStock,legacy.economy.markets.economy.totalStock);
+ assert.equal(merchantRow(v,'market:val-villa').stock.grain,merchantRow(legacy,'market:val-villa').stock.grain);
+ assert.equal(v.chronicle.filter(x=>x.kind==='merchant-open').length,1);assert.equal(v.chronicle.filter(x=>x.kind==='merchant-dispatch').length,1);
+ assert.throws(()=>uwStep(start,[{...emptyWorldDay(2880),economy:{...emptyEconomicDay(2880),villageMerchantStart:true}}]),/activación mercantil/);
+ assert.throws(()=>uwStep(uwStart(),[{...emptyWorldDay(1440),economy:{...emptyEconomicDay(1440),villageMerchantStart:true}}]),/activación mercantil/);
+});
+test('W08.5 merchant: profits and losses settle once, loss refunds reserved destination copper',()=>{
+ for(const [campaign,loss] of [['campaign:risk-2',false],['campaign:risk-10',true]]){
+  const start=merchantWorld(campaign),initial=unifiedWorldView(start),first=riskCargo(initial);
+  const final=riskAdvance(start,6),v=unifiedWorldView(final),sh=riskCargo(v),c=sh.merchant;
+  assert.equal(sh.status,'delivered');assert.equal(c.escrowCopper,0);
+  assert.equal(sh.lost,loss?1:0);assert.equal(c.revenueCopper,(sh.quantity-sh.lost)*c.sellUnitCopper);
+  assert.equal(c.profitCopper,c.revenueCopper-c.costCopper);assert.ok(loss?c.profitCopper<0:c.profitCopper>0);
+  assert.equal(v.economy.markets.economy.totalCopper,initial.economy.markets.economy.totalCopper);
+  const second=v.economy.markets.economy.shipments[1]?.merchant;
+  assert.equal(merchantRow(v,'merchant:val-villa').copper,150+c.profitCopper-(second?.costCopper??0));
+  assert.equal(merchantRow(v,'market:val-villa').copper,200-c.revenueCopper-(second?.escrowCopper??0));
+  const records=v.chronicle.filter(x=>x.kind==='arrive'&&x.details.shipmentId===first.shipmentId);
+  assert.equal(records.length,1);assert.equal(records[0].details.profitCopper,c.profitCopper);assert.equal(records[0].causes.length,1);
+  assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(final)))),v);
+ }
+});
+test('W08.5 merchant: market derives prices, rejects spoofing and insolvency, total loss refunds all escrow',()=>{
+ let s=marketStart();s=marketStep(s,'player-purchase',{marketId:'market:val',heroId:'hero:test',placeId:localMarketPlace,commodityId:'grain',quantity:1,maxUnitCopper:100});
+ s=marketStep(s,'player-market-arrival',{heroId:'hero:test',fromId:localMarketPlace,toId:travelVilla});
+ const p={shipmentId:'auto-villa:merchant-test',commodityId:'grain',quantity:4};
+ assert.throws(()=>marketStep(s,'merchant-dispatch',p));
+ s=marketStep(s,'merchant-open',{});assert.throws(()=>marketStep(s,'merchant-open',{}));
+ assert.throws(()=>marketStep(s,'merchant-dispatch',{...p,buyUnitCopper:1}));
+ // A large high-priced load is not backed by the operator or destination; no mutation.
+ assert.throws(()=>marketStep(s,'merchant-dispatch',{...p,quantity:20,commodityId:'wood'}));
+ const before=dynamicMarketView(s,s.revision),n=marketStep(s,'merchant-dispatch',p),mid=dynamicMarketView(n,n.revision),sh=mid.economy.shipments[0],c=sh.merchant;
+ assert.equal(c.buyUnitCopper,marketQuote(s,'market:val','grain',n.revision).unitCopper);
+ assert.throws(()=>marketResource(n,'arrive',{shipmentId:p.shipmentId},{tick:sh.eta-1}));
+ assert.throws(()=>marketStep(n,'merchant-dispatch',{...p,shipmentId:'auto-villa:other'}));
+ const lost=marketResource(n,'loss',{shipmentId:p.shipmentId,quantity:4}),v=dynamicMarketView(lost,lost.revision),closed=v.economy.shipments[0];
+ assert.equal(closed.status,'lost');assert.equal(closed.merchant.revenueCopper,0);assert.equal(closed.merchant.profitCopper,-c.costCopper);assert.equal(v.economy.escrowCopper,0);
+ assert.equal(v.economy.accounts.find(a=>a.id==='market:val-villa').copper,before.economy.accounts.find(a=>a.id==='market:val-villa').copper);
+ assert.equal(v.economy.totalCopper,before.economy.totalCopper);
+ assert.throws(()=>marketResource(lost,'arrive',{shipmentId:p.shipmentId},{tick:sh.eta}));
+});
+test('W08.5 merchant: upgrading preserves old in-transit shipments and first new dispatch uses contract',()=>{
+ const legacy=merchantWorld('campaign:risk-2',false),old=riskCargo(unifiedWorldView(legacy)),d=emptyWorldDay(2880);d.economy.villageMerchantStart=true;
+ const updated=uwStep(legacy,[d]),v=unifiedWorldView(updated);
+ assert.deepEqual(riskCargo(v),old);assert.ok(!riskCargo(v).merchant);
+ const end=unifiedWorldView(riskAdvance(updated,6));
+ assert.equal(riskCargo(end).status,'delivered');assert.equal(riskCargo(end).merchant,undefined);
+ assert.ok(end.economy.markets.economy.shipments.some(x=>x.merchant));
+});
+test('W08.5 merchant: local activation, quote display and archive persistence without charging hero',async()=>{
+ const s=await candidateStorage(),action={kind:'market-merchant'};
+ assert.equal((await dialogueStep(s,action)).status,'rejected');
+ await provisionTravel(s);assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'committed');
+ assert.equal((await dialogueStep(s,{kind:'market-access'})).status,'committed');
+ assert.equal((await dialogueStep(s,action)).status,'rejected');
+ assert.equal((await dialogueStep(s,{kind:'market-supply'})).status,'committed');
+ assert.equal((await dialogueStep(s,{kind:'market-risk'})).status,'committed');
+ const before=await candidateView(s);assert.equal((await dialogueStep(s,{...action,copper:100})).status,'rejected');
+ assert.equal((await dialogueStep(s,action)).status,'committed');
+ assert.equal((await dialogueStep(s,action)).status,'rejected');
+ assert.equal((await dialogueStep(s,{kind:'rest-time'})).status,'committed');
+ const v=await candidateView(s);assert.deepEqual(v.wallet,before.wallet);assert.equal(v.market.resupply.merchantEnabled,true);
+ assert.equal(v.market.resupply.operator.name,'Porteadores del Vado');assert.ok(v.market.resupply.shipments.some(x=>x.contract?.feeCopper===10));
+ const ex=await exportCanonicalCampaign(s,usIdentity),info=await canonicalArchiveInfo(ex.raw,usIdentity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,usIdentity,ex.raw,info.token)).status,'committed');
+ assert.deepEqual((await candidateView(target)).market,v.market);
+});

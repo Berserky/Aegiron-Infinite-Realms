@@ -29,7 +29,7 @@ function quote(economy,marketId,commodityId,tick,view){
  for(const e of recent){
   const p=e.payload;
   if(e.kind==='consume'&&accounts.get(p.accountId)?.regionId===market.regionId)demand+=p.quantity;
-  if(['trade','player-trade'].includes(e.kind)&&p.sellerId===marketId)demand+=p.quantity;
+  if(['trade','player-trade'].includes(e.kind)&&p.sellerId===marketId||e.kind==='merchant-dispatch'&&marketId==='market:val')demand+=p.quantity;
  }
  const pressure=clamp(Math.floor(demand*100/target),0,100);
  const inventoryFactor=clamp(200-Math.floor(stock*100/target),50,300);
@@ -59,6 +59,15 @@ function applyMarketEvent(r,e){
   if(e.kind==='resource'){
    if(!exact(e.payload,['kind','payload'])||!['produce','consume','transfer','dispatch','arrive','delay','loss'].includes(e.payload.kind))fail('operación de recursos inválida');
    ({kind,payload}=e.payload);
+  }else if(e.kind==='merchant-open'){
+   if(!exact(e.payload,[]))fail('apertura mercantil inválida');
+   kind=e.kind;payload={};
+  }else if(e.kind==='merchant-dispatch'){
+   const p=e.payload;
+   if(!exact(p,['shipmentId','commodityId','quantity'])||!id(p.shipmentId)||!int(p.quantity,1,1000))fail('envío mercantil inválido');
+   // Prices are derived from actual live quotes; the caller supplies no price, fee or capital.
+   const buy=quote(economy,'market:val',p.commodityId,e.tick),sell=quote(economy,villageMarket.id,p.commodityId,e.tick);
+   kind=e.kind;payload={...p,buyUnitCopper:buy.unitCopper,destinationUnitCopper:sell.unitCopper};
   }else if(e.kind==='purchase'){
    const p=e.payload;
    if(!exact(p,['marketId','buyerId','commodityId','quantity','maxUnitCopper'])||!int(p.quantity,1,1000000)||!int(p.maxUnitCopper,1,10000))fail('compra inválida');

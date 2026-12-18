@@ -34,14 +34,15 @@ export function buildChronicle(s,economy,institutions,consequences){
    // The observer knows their own interaction; the subject need not know an observer's assessment.
    add(record('social:'+x.evidenceId,h.tick,'social',x.kind,null,[x.observerId,x.subjectId],[x.observerId],[],{evidenceId:x.evidenceId,subjectId:x.subjectId}));
   }
+  if(d.economy.villageMerchantStart===true)add(record('merchant-open:'+d.tick,d.tick,'commerce','merchant-open','region:val',[],[],[],{operatorId:'merchant:val-villa'}));
   const derivedFreight=economy.days.find(day=>day.tick===d.tick)?.resupply??[];
   for(const x of [...d.economy.freight,...derivedFreight]){
    const sh=economy.markets.economy.shipments.find(y=>y.shipmentId===x.payload.shipmentId);
    if(!sh)fail('carga sin historial');
    const destination=economy.markets.economy.accounts.find(a=>a.id===sh.toId);
    const origin=economy.markets.economy.accounts.find(a=>a.id===sh.fromId);
-   const cause=x.riskReason?['freight:auto-villa-proof:'+sh.departedAt+':dispatch:'+sh.shipmentId]:[];
-   add(record('freight:'+x.evidenceId,d.tick,'freight',x.kind,x.kind==='dispatch'||x.riskReason?origin.regionId:x.kind==='arrive'?destination.regionId:null,[],[],cause,{shipmentId:sh.shipmentId,commodityId:sh.commodityId,action:clone(x.payload),evidenceId:x.evidenceId,...(x.riskReason?{riskReason:x.riskReason}:{})}));
+   const cause=x.riskReason||sh.merchant&&['arrive','loss'].includes(x.kind)?['freight:auto-villa-proof:'+sh.departedAt+':'+(sh.merchant?'merchant-dispatch':'dispatch')+':'+sh.shipmentId]:[];
+   add(record('freight:'+x.evidenceId,d.tick,'freight',x.kind,['dispatch','merchant-dispatch'].includes(x.kind)||x.riskReason?origin.regionId:x.kind==='arrive'?destination.regionId:null,[],[],cause,{shipmentId:sh.shipmentId,commodityId:sh.commodityId,action:clone(x.payload),evidenceId:x.evidenceId,...(x.riskReason?{riskReason:x.riskReason}:{}),...(sh.merchant&&x.kind==='merchant-dispatch'?{operatorId:sh.merchant.operatorId,costCopper:sh.merchant.costCopper,feeCopper:sh.merchant.feeCopper,escrowCopper:sh.merchant.estimatedRevenue}:{}),...(sh.merchant&&sh.closedAt===d.tick&&(x.kind==='arrive'&&sh.status==='delivered'||x.kind==='loss'&&sh.status==='lost')?{revenueCopper:sh.merchant.revenueCopper,profitCopper:sh.merchant.profitCopper}:{})}));
   }
   for(const x of d.economy.purchases??[]){
    const receipt=economy.markets.receipts.find(y=>y.evidenceId===x.evidenceId);

@@ -49,11 +49,18 @@ function render(v){
    const risk=v.options.find(o=>o.kind==='market-risk');
    if(risk)panel.append(el('p','Puedes habilitar incidencias del camino para los nuevos despachos (15 minutos). Las cargas que ya salieron conservan sus reglas anteriores.'),button(risk.label,()=>act({kind:risk.kind},v)));
    if(supply.risksEnabled)panel.append(el('p','Incidencias activas: los nuevos envíos pueden sufrir demoras o pérdidas.'));
+   const merchant=v.options.find(o=>o.kind==='market-merchant');
+   if(merchant)panel.append(el('p','Porteadores del Vado puede comprar, transportar y revender el suministro con su propio capital. Solo aceptará contratos rentables según las cotizaciones actuales; una incidencia puede ocasionar pérdidas. No se cobra al héroe.'),button(merchant.label,()=>act({kind:merchant.kind},v)));
+   if(supply.merchantEnabled){
+    const operator=supply.operator;
+    panel.append(el('p',operator?'Porteadores del Vado · Caja: '+operator.copper+' cobres · Beneficio realizado: '+operator.realizedProfit+' cobres · Pago reservado en destino: '+operator.escrowCopper+' cobres.':'Contrato activado; apertura comercial en el próximo cierre diario.'));
+   }
    if(!supply.shipments.length)panel.append(el('p','Sin cargas despachadas; pendiente de cierre diario y excedentes.'));
    for(const sh of supply.shipments){
     const name=names.get(sh.commodityId)||sh.commodityId;
     const amount=sh.status==='delivered'?sh.quantity-sh.lost:sh.status==='lost'?0:sh.remaining;
     panel.append(el('p',name+' · '+amount+' de '+sh.quantity+' unidades · '+(sh.status==='delivered'?'Recibido, día '+(Math.floor(sh.closedAt/1440)+1):sh.status==='lost'?'Carga perdida':'En tránsito · llegada desde día '+(Math.floor(sh.eta/1440)+1)+', al cierre diario')));
+    if(sh.contract){const c=sh.contract;panel.append(el('p','Compra: '+c.goodsCopper+' cobres · Transporte: '+c.feeCopper+' cobres · '+(c.profitCopper===null?'Venta prevista: '+c.estimatedRevenue+' cobres':'Venta real: '+c.revenueCopper+' cobres · Resultado: '+c.profitCopper+' cobres')))}
     for(const i of sh.incidents)panel.append(el('p',i.reason==='flooded-road'?'Camino anegado: demora de '+i.minutes/60+' horas.':'Embalaje dañado: '+i.quantity+' unidades perdidas.'));
    }
   }

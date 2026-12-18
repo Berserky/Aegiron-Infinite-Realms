@@ -2,7 +2,7 @@
 // One explicit game-day frame, no wall clock, no fabricated shipments or political effects.
 // Production and consumption are modeled aggregate quantities, not a population census.
 import {castCanon} from './world-cast.mjs';
-import {economicStockLimit,villageMarket} from './world-economy.mjs';
+import {economicStockLimit,villageMarket,routeMerchant,merchantContractQuote} from './world-economy.mjs';
 import {planFreight} from './trade-logistics.mjs';
 import {createDynamicMarkets,appendMarketEvent,dynamicMarketView} from './dynamic-markets.mjs';
 const fail=m=>{throw Error('Economic simulation: '+m)};
@@ -39,11 +39,12 @@ function supplyIncident(campaignId,shipmentId){
  return roll<20?'flooded-road':roll<30?'damaged-packaging':null;
 }
 export function emptyEconomicDay(tick){return {tick,productionFactors:[],freight:[]}}
-function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],villageSupplyEnabled:false,villageRiskStart:null,riskAssessed:new Set(),streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
+function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],villageSupplyEnabled:false,villageRiskStart:null,villageMerchantStart:null,riskAssessed:new Set(),streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
 function validateFrame(f,r){
- if(!exact(f,[...frameKeys,...['purchases','sales','provisions','marketArrivals','villageSupplyStart','villageRiskStart'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
+ if(!exact(f,[...frameKeys,...['purchases','sales','provisions','marketArrivals','villageSupplyStart','villageRiskStart','villageMerchantStart'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
  if(Object.hasOwn(f,'villageSupplyStart')&&(f.villageSupplyStart!==true||r.villageSupplyEnabled))fail('activación de abastecimiento inválida');
  if(Object.hasOwn(f,'villageRiskStart')&&(f.villageRiskStart!==true||r.villageRiskStart!==null||(!r.villageSupplyEnabled&&f.villageSupplyStart!==true)))fail('activación de riesgos inválida');
+ if(Object.hasOwn(f,'villageMerchantStart')&&(f.villageMerchantStart!==true||r.villageMerchantStart!==null||(r.villageRiskStart===null&&f.villageRiskStart!==true)))fail('activación mercantil inválida');
  const seen=new Set();
  for(const x of f.productionFactors){
   if(!exact(x,['regionId','percent'])||!profiles.has(x.regionId)||seen.has(x.regionId)||!int(x.percent,0,100))fail('factor de producción inválido');
@@ -68,14 +69,14 @@ function applyPlayerTransactions(r,purchases,sales,endTick,provisions=[],marketA
   r.markets=appendMarketEvent(r.markets,{id:'sim-econ:'+seq,seq,tick:x.tick,kind,payload:x.payload,evidenceId:x.evidenceId},r.markets.revision).nextState;
  }
 }
-function supplyAtClose(r,tick,resource){
+function supplyAtClose(r,tick,resource,event){
  const rows=[];
  const view=()=>dynamicMarketView(r.markets,tick).economy;
  let v=view(),destination=v.accounts.find(a=>a.id===villageMarket.id);
  if(!destination)fail('abastecimiento sin mercado de Villa');
  const record=(kind,payload,riskReason)=>{
   const evidenceId='auto-villa-proof:'+tick+':'+kind+':'+payload.shipmentId;
-  resource(kind,payload,evidenceId);rows.push({kind,payload,evidenceId,...(riskReason?{riskReason}:{})});
+  if(kind==='merchant-dispatch')event(kind,payload,evidenceId);else resource(kind,payload,evidenceId);rows.push({kind,payload,evidenceId,...(riskReason?{riskReason}:{})});
  };
  // Assess only shipments dispatched since the explicit policy activation, never legacy in-transit cargo.
  for(const sh of v.shipments.filter(x=>x.shipmentId.startsWith(supplyPrefix)&&x.status==='in-transit')){
@@ -101,6 +102,19 @@ function supplyAtClose(r,tick,resource){
   if(projected>supplyThreshold)continue;
   const quantity=Math.min(supplyTarget-projected,Math.max(0,source.stock[commodityId]-reserve),supplyRoute.capacity);
   if(quantity<=0)continue;
+  if(r.villageMerchantStart!==null){
+   const market=dynamicMarketView(r.markets,tick),operator=v.accounts.find(a=>a.id===routeMerchant.id);
+   const buy=market.quotes.find(q=>q.marketId===source.id&&q.commodityId===commodityId),sell=market.quotes.find(q=>q.marketId===destination.id&&q.commodityId===commodityId);
+   // An autonomous merchant declines an unprofitable or unfunded offer rather than creating credit.
+   let size=quantity;
+   while(size>0){
+    const offer=merchantContractQuote(buy.unitCopper,sell.unitCopper,size);
+    if(offer.estimatedProfit>0&&offer.costCopper<=operator.copper&&offer.estimatedRevenue<=destination.copper)break;
+    size--;
+   }
+   if(!size)continue;
+   record('merchant-dispatch',{shipmentId:supplyPrefix+tick+':'+commodityId,commodityId,quantity:size});break;
+  }
   record('dispatch',{shipmentId:supplyPrefix+tick+':'+commodityId,fromId:source.id,toId:destination.id,commodityId,quantity,...supplyOptions});
   break;
  }
@@ -149,7 +163,10 @@ function apply(r,f){
   r.villageSupplyEnabled=true;
  }
  if(f.villageRiskStart===true)r.villageRiskStart=tick;
- const resupply=r.villageSupplyEnabled?supplyAtClose(r,tick,resource):[];
+ if(f.villageMerchantStart===true){
+  event('merchant-open',{},'auto-villa-merchant-open:'+tick);r.villageMerchantStart=tick;
+ }
+ const resupply=r.villageSupplyEnabled?supplyAtClose(r,tick,resource,event):[];
  r.tick=tick;r.days.push({tick,regions:report,...(resupply.length?{resupply}:{})});return r;
 }
 function replay(s){

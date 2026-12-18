@@ -37,6 +37,17 @@ export const economicAccounts=freeze(governments.flatMap(g=>[
 ]));
 // The village stall is an explicit later subdivision, not a new genesis endowment.
 export const villageMarket=freeze({id:'market:val-villa',placeId:'place:valdoria-villa',regionId:'region:val',kind:'market',ownerId:null});
+// A commercial operator separate from the player, without introducing an unreviewed canon NPC.
+export const routeMerchant=freeze({id:'merchant:val-villa',name:'Porteadores del Vado',placeId:'place:vado-albor',regionId:'region:val',kind:'merchant',ownerId:null});
+const merchantRoute=planFreight(routeMerchant.placeId,villageMarket.placeId,{season:'summer',modes:['foot'],clearances:['supplies']});
+const merchantFee=2*Math.ceil(merchantRoute.durationMinutes/DAY);
+const merchantGoods=freeze({grain:12,water:6,wood:8});
+export function merchantContractQuote(buyUnitCopper,destinationUnitCopper,quantity){
+ if(!int(buyUnitCopper,1,10000)||!int(destinationUnitCopper,1,10000)||!int(quantity,1,merchantRoute.capacity))fail('cotización mercantil inválida');
+ const sellUnitCopper=Math.min(Math.floor(destinationUnitCopper*70/100),buyUnitCopper+Math.ceil(merchantFee/quantity)+1);
+ const goodsCopper=buyUnitCopper*quantity,estimatedRevenue=sellUnitCopper*quantity,costCopper=goodsCopper+merchantFee;
+ return freeze({buyUnitCopper,sellUnitCopper,quantity,goodsCopper,feeCopper:merchantFee,costCopper,estimatedRevenue,estimatedProfit:estimatedRevenue-costCopper});
+}
 const accounts=new Map(economicAccounts.map(a=>[a.id,a]));
 if(accounts.size!==12||economicAccounts.some(a=>!castCanon.locations.some(p=>p.id===a.placeId&&p.regionId===a.regionId)))fail('catálogo');
 const keys=['id','seq','tick','kind','payload','evidenceId'];
@@ -49,22 +60,47 @@ const fields={
  'player-sale':['sellerId','buyerId','placeId','commodityId','quantity','unitCopper'],
  'player-provisions':['heroId','grain','water'],
  'player-market-arrival':['heroId','fromId','toId'],
+ 'merchant-open':[],
+ 'merchant-dispatch':['shipmentId','commodityId','quantity','buyUnitCopper','destinationUnitCopper'],
  dispatch:['shipmentId','fromId','toId','commodityId','quantity','season','modes','clearances'],
  arrive:['shipmentId'],
  delay:['shipmentId','minutes'],
  loss:['shipmentId','quantity']
 };
-function account(rows,key){const a=rows.get(key);if(!a||a.kind==='player')fail('cuenta desconocida o no autorizada');return a;}
+function account(rows,key){const a=rows.get(key);if(!a||a.kind==='player'||a.kind==='merchant')fail('cuenta desconocida o no autorizada');return a;}
 function change(a,g,n){const v=a.stock[g]+n;if(!int(v,0,STOCK))fail('existencias insuficientes o límite');a.stock[g]=v;}
 function cash(a,n){const v=a.copper+n;if(!int(v,0,COINS))fail('fondos insuficientes o límite');a.copper=v;}
 function replay(s){
  if(!exact(s,['schemaVersion','canonId','canonVersion','campaignId','startTick','revision','events'])||s.schemaVersion!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||!id(s.campaignId)||!int(s.startTick,0,MAX)||!Array.isArray(s.events)||s.events.length>3000||s.revision!==s.events.length)fail('estado incompatible');
  const rows=new Map(economicAccounts.map(a=>[a.id,clone(a)])),seen=new Set(),proofs=new Set(),produced=new Map(),shortages=[],shipments=new Map();
+ function settleMerchant(sh){
+  if(!sh.merchant)return;
+  const m=rows.get(routeMerchant.id),dest=account(rows,sh.toId),contract=sh.merchant;
+  const revenue=(sh.quantity-sh.lost)*contract.sellUnitCopper;
+  cash(m,revenue);cash(dest,contract.escrowCopper-revenue);
+  contract.escrowCopper=0;contract.revenueCopper=revenue;contract.profitCopper=revenue-contract.costCopper;
+ }
  let last=s.startTick,seq=0,player=null;
  for(const e of s.events){
   if(!exact(e,keys)||!id(e.id)||seen.has(e.id)||!id(e.evidenceId)||proofs.has(e.evidenceId)||e.seq!==++seq||!int(e.tick,last,MAX)||!Object.hasOwn(fields,e.kind)||!exact(e.payload,fields[e.kind]))fail('evento inválido');
   const p=e.payload,g=p.commodityId,q=p.quantity;
-  if(e.kind==='dispatch'){
+  if(e.kind==='merchant-open'){
+   const a=account(rows,'market:val');
+   if(rows.has(routeMerchant.id)||!rows.has(villageMarket.id))fail('operador mercantil no disponible');
+   // Once-only division of existing market cash, not additional money.
+   const copper=Math.min(150,Math.floor(a.copper/10));cash(a,-copper);
+   const {name,...identity}=routeMerchant;
+   rows.set(routeMerchant.id,{...identity,copper,stock:Object.fromEntries(commodities.map(c=>[c.id,0]))});
+  }else if(e.kind==='merchant-dispatch'){
+   const m=rows.get(routeMerchant.id),a=account(rows,'market:val'),b=account(rows,villageMarket.id),carrier=account(rows,'reserve:val');
+   if(!m||!id(p.shipmentId)||!p.shipmentId.startsWith('auto-villa:')||shipments.has(p.shipmentId)||!Object.hasOwn(merchantGoods,g)||!int(q,1,merchantRoute.capacity)||a.stock[g]-q<merchantGoods[g]||e.tick+merchantRoute.durationMinutes>MAX||[...shipments.values()].some(x=>x.shipmentId.startsWith('auto-villa:')&&x.status==='in-transit'))fail('despacho mercantil inválido');
+   const contract=merchantContractQuote(p.buyUnitCopper,p.destinationUnitCopper,q);
+   if(contract.estimatedProfit<=0||m.copper<contract.costCopper||b.copper<contract.estimatedRevenue)fail('contrato mercantil sin respaldo');
+   // Merchant buys the goods, pays the route service and destination reserves the wholesale payment.
+   // The escrow is held exactly once on this shipment; only delivered units earn revenue.
+   cash(m,-contract.costCopper);cash(a,contract.goodsCopper);cash(carrier,contract.feeCopper);cash(b,-contract.estimatedRevenue);change(a,g,-q);
+   shipments.set(p.shipmentId,{shipmentId:p.shipmentId,fromId:a.id,toId:b.id,commodityId:g,quantity:q,remaining:q,lost:0,route:merchantRoute,departedAt:e.tick,eta:e.tick+merchantRoute.durationMinutes,status:'in-transit',closedAt:null,merchant:{operatorId:m.id,...contract,escrowCopper:contract.estimatedRevenue,revenueCopper:null,profitCopper:null}});
+  }else if(e.kind==='dispatch'){
    const a=account(rows,p.fromId),b=account(rows,p.toId);
    if(!id(p.shipmentId)||shipments.has(p.shipmentId)||!goods.has(g)||!int(q,1,STOCK)||a.placeId===b.placeId)fail('envío inválido');
    const route=planFreight(a.placeId,b.placeId,{season:p.season,modes:p.modes,clearances:p.clearances});
@@ -77,14 +113,14 @@ function replay(s){
    if(e.kind==='arrive'){
     if(e.tick<sh.eta)fail('llegada prematura');
     change(account(rows,sh.toId),sh.commodityId,sh.remaining);
-    sh.remaining=0;sh.status='delivered';sh.closedAt=e.tick;
+    sh.remaining=0;sh.status='delivered';sh.closedAt=e.tick;settleMerchant(sh);
    }else if(e.kind==='delay'){
     if(!int(p.minutes,1,30*DAY)||Math.max(sh.eta,e.tick)+p.minutes>MAX)fail('demora inválida');
     sh.eta=Math.max(sh.eta,e.tick)+p.minutes;
    }else{
     if(!int(q,1,sh.remaining))fail('pérdida inválida');
     sh.remaining-=q;sh.lost+=q;
-    if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;}
+    if(!sh.remaining){sh.status='lost';sh.closedAt=e.tick;settleMerchant(sh);}
    }
   }else if(e.kind==='player-market-arrival'){
    const capital=account(rows,'market:val'),villa=villageMarket.placeId;
@@ -152,7 +188,8 @@ export function economyView(s,tick){
  const list=[...rows.values()];
  const cargo=[...shipments.values()];
  const inTransit=Object.fromEntries(commodities.map(g=>[g.id,cargo.filter(s=>s.commodityId===g.id).reduce((n,s)=>n+s.remaining,0)]));
- return freeze({tick,accounts:list,shortages,shipments:cargo,stockInTransit:inTransit,totalCopper:list.reduce((n,a)=>n+a.copper,0),totalStock:Object.fromEntries(commodities.map(g=>[g.id,list.reduce((n,a)=>n+a.stock[g.id],0)+inTransit[g.id]]))});
+ const escrowCopper=cargo.reduce((n,sh)=>n+(sh.merchant?.escrowCopper??0),0);
+ return freeze({tick,accounts:list,shortages,shipments:cargo,stockInTransit:inTransit,...(rows.has(routeMerchant.id)?{escrowCopper}:{}),totalCopper:list.reduce((n,a)=>n+a.copper,0)+escrowCopper,totalStock:Object.fromEntries(commodities.map(g=>[g.id,list.reduce((n,a)=>n+a.stock[g.id],0)+inTransit[g.id]]))});
 }
 export function appendEconomicEvent(s,e,expectedRevision){
  replay(s);if(!exact(e,keys))fail('campos de evento');
