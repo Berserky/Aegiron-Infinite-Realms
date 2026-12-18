@@ -21,7 +21,7 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'market-supply':15,'market-risk':15,'market-merchant':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'inn-enter-v1':15,'inn-exit-v1':15,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'market-supply':15,'market-risk':15,'market-merchant':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
@@ -42,6 +42,20 @@ const maela='npc:maela',vado='place:vado-albor';
 const villa='place:valdoria-villa',road=connections.find(x=>x.id==='connection:val-villa-vado');
 if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies')fail('ruta canónica incompatible');
 export const candidateTravelRoutes=freeze([road.id]);
+// W08.5.19d: only the ratified parent/interior pair is activated locally.
+// Atlas availability stays planned; no surface connection or global access invented.
+const inn='place:ultima-lumbre',elian='npc:elian';
+if(locations.get(inn)?.parentId!==villa||locations.get(inn)?.kind!=='interior'||!cast.has(elian))fail('interior canónico incompatible');
+function innOpening(tick){
+ const minute=tick%DAY,slot=plannedRoutine(elian,minute);
+ return slot.placeId===inn&&slot.availability==='open'?Math.max(0,Math.min(slot.to-minute,MAX-tick)):0;
+}
+function innBudget(tick){return Math.max(0,innOpening(tick)-15)}
+// Preserve one explicit exit before closure/horizon. No overnight lodging,
+// healing, commerce, membership or encounter can be smuggled into the public room.
+export function innActionWithin(kind,minutes,budget){
+ return kind==='inn-exit-v1'||(['wait-quarter','wait-hour','dialogue-choice','hero-create-v1'].includes(kind)&&minutes<=budget);
+}
 function routeFrom(placeId){
  if(placeId!==vado&&placeId!==villa)return null;
  const toId=placeId===vado?villa:vado,minutes=(placeId===vado?road.reverseHours:road.durationHours)*60;
@@ -205,6 +219,64 @@ function resolveSiraDialogue(a,history,relation,hero,tick,expected){
  }
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId,...(topic?{topic}:{}),...(check?{check}:{}),...(knowledge?{knowledge}:{})};
 }
+// Elian's own account is neighbor testimony, not a personal sighting or
+// independent confirmation of the same report. No private reserve is revealed.
+const elianChoices=freeze([
+ {choiceId:'elian-ask-forest-v1',label:'Preguntar qué cuentan los vecinos sobre el incendio'},
+ {choiceId:'elian-compare-sira-v1',label:'Contrastar el relato que escuchaste de Sira'},
+ {choiceId:'elian-note-uncertainty-v1',label:'Dejar constancia de que falta evidencia'},
+ {choiceId:'elian-ask-hospitality-v1',label:'Preguntar por qué recibe viajeros de distintos credos'},
+ {choiceId:'elian-respect-hospitality-v1',label:'Respetar la hospitalidad de la casa'},
+ {choiceId:'elian-threaten-exclusion-v1',label:'Amenazarlo para que niegue agua a quien profese otro credo'},
+ {choiceId:'elian-apologize-v1',label:'Pedir disculpas por la amenaza'},
+ {choiceId:'elian-retract-v1',label:'Retirar la exigencia y aceptar sus límites'}
+]);
+const elianTestimony=knownFacts(elian).find(k=>k.factId==='fact:incendio-cenizas'&&k.certainty==='testimony');
+if(!elianTestimony||!castCanon.facts.some(f=>f.id===elianTestimony.factId))fail('testimonio de Elian incompatible');
+function elianDialogueChoices(history,siraHistory,relation,tick){
+ const used=new Set(history.map(x=>x.choiceId)),guarded=visitorSocialBoundary(relation);
+ const heard=history.some(x=>x.topic==='forest'),hospitality=history.some(x=>x.topic==='hospitality');
+ const siraHeard=siraHistory.some(x=>x.choiceId==='sira-ask-forest-v1'&&x.knowledge?.certainty==='testimony');
+ const apology=history.find(x=>x.choiceId==='elian-apologize-v1');
+ return elianChoices.filter(x=>{
+  if(used.has(x.choiceId))return false;
+  switch(x.choiceId){
+  case 'elian-compare-sira-v1':return heard&&siraHeard&&!guarded&&!used.has('elian-note-uncertainty-v1');
+  case 'elian-note-uncertainty-v1':return heard&&!guarded&&!used.has('elian-compare-sira-v1');
+  case 'elian-respect-hospitality-v1':case 'elian-threaten-exclusion-v1':return hospitality&&!guarded&&!used.has('elian-respect-hospitality-v1')&&!used.has('elian-threaten-exclusion-v1');
+  case 'elian-apologize-v1':return used.has('elian-threaten-exclusion-v1')&&relation.unresolvedHarm>0;
+  case 'elian-retract-v1':return !!apology&&relation.unresolvedHarm>0&&Math.floor(tick/DAY)>Math.floor(apology.tick/DAY);
+  default:return true;
+  }
+ });
+}
+function resolveElianDialogue(a,history,siraHistory,relation,tick){
+ const choice=elianDialogueChoices(history,siraHistory,relation,tick).find(x=>x.choiceId===a.choiceId);
+ if(!choice)fail('elección de diálogo incompatible o repetida');
+ const guarded=visitorSocialBoundary(relation);
+ let reply,outcome=null,proofId=null,topic,knowledge;
+ switch(a.choiceId){
+ case 'elian-ask-forest-v1':
+  if(guarded){reply='Mientras me amenaces no discutiré asuntos de los vecinos contigo. No negaré agua por credo, pero no te debo mi confianza.';break}
+  topic='forest';knowledge={factId:elianTestimony.factId,certainty:'testimony',detail:'incendio-reconstruccion-vecinal'};
+  reply='Por lo que cuentan los vecinos, ardió una parte del bosque y luego los supervivientes reconstruyeron caminos y huertas. Yo no presencié el incendio. Su causa sigue sin estar clara.';break;
+ case 'elian-compare-sira-v1':
+  knowledge={factId:elianTestimony.factId,certainty:'testimony',detail:'coincidencia-sin-verificacion-independiente'};
+  reply='Si Sira oyó lo mismo, coincidimos en lo que se cuenta. Eso no significa que sean dos testigos independientes. Sería injusto condenar a alguien por lo que aún no sabemos.';break;
+ case 'elian-note-uncertainty-v1':reply='Haz bien en dejarlo abierto. Un rumor puede herir a alguien que no tiene culpa. No te prometo una respuesta que no tengo.';break;
+ case 'elian-ask-hospitality-v1':
+  if(guarded){reply='Mi obligación hacia los huéspedes no es algo que puedas imponerme. No discutiremos más mientras siga pendiente tu amenaza.';break}
+  topic='hospitality';reply='El agua no pregunta el credo de quien tiene sed. Ayudar también exige prudencia: atender a unos no debe dejar a otros sin lo necesario.';break;
+ case 'elian-respect-hospitality-v1':reply='Gracias por entenderlo. Puedes marcharte o seguir conversando mientras atiendo la casa; no te prometo cama ni favores.';break;
+ case 'elian-threaten-exclusion-v1':reply='No. No negaré agua por una creencia ni por tu amenaza. Ponte en el lugar de un viajero sediento. No habrá más colaboración por ahora.';outcome='threat';break;
+ case 'elian-apologize-v1':reply='He oído tus disculpas. Necesito hechos, no otro discurso; vuelve otro día y retira esa exigencia sin condiciones.';outcome='apology';break;
+ case 'elian-retract-v1':
+  proofId=history.find(x=>x.choiceId==='elian-apologize-v1').recordId;
+  reply='Acepto que retires la exigencia. No borro la amenaza, pero podemos dar por terminado ese agravio. La confianza se gana con el tiempo.';outcome='restitution';break;
+ default:fail('intención desconocida');
+ }
+ return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId,...(topic?{topic}:{}),...(knowledge?{knowledge}:{})};
+}
 function priorContinuity(s,events){return restoreContinuity({...createContinuity(s.heroId),revision:events.length,events})}
 function siraDuelRefused(history,relation){
  // Only the new explicit encounter with Sira can change availability of the
@@ -213,6 +285,10 @@ function siraDuelRefused(history,relation){
 }
 function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false,riskStarted=false,merchantStarted=false){
  if(a&&isAdventureAction(a.kind))return adventureMinutes(a);
+ if(a?.kind==='inn-enter-v1'||a?.kind==='inn-exit-v1'){
+  if(!exact(a,['kind'])||origin!==vado||(a.kind==='inn-enter-v1'?(placeId!==villa||innOpening(tick)<30):(placeId!==inn||MAX-tick<15)))fail('acceso o salida de la posada no disponible');
+  return 15;
+ }
  const marketAllowed=localMarkets.has(placeId)||(villageActive&&placeId===villa);
  if(a?.kind==='travel'||a?.kind==='travel-funded'){
   const route=origin===vado?routeFrom(placeId):null;
@@ -223,7 +299,7 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
  if(a.kind==='resolved-dialogue'){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
  }else if(a.kind==='dialogue-choice'){
-  if(!exact(a,['kind','npcId','choiceId'])||!((a.npcId===maela&&placeId===vado&&maelaChoices.some(x=>x.choiceId===a.choiceId))||(a.npcId===sira&&placeId===villa&&siraChoices.some(x=>x.choiceId===a.choiceId)))||!present(placeId,tick).some(n=>n.id===a.npcId))fail('elección de diálogo no disponible');
+  if(!exact(a,['kind','npcId','choiceId'])||!((a.npcId===maela&&placeId===vado&&maelaChoices.some(x=>x.choiceId===a.choiceId))||(a.npcId===sira&&placeId===villa&&siraChoices.some(x=>x.choiceId===a.choiceId))||(origin===vado&&a.npcId===elian&&placeId===inn&&elianChoices.some(x=>x.choiceId===a.choiceId)))||!present(placeId,tick).some(n=>n.id===a.npcId))fail('elección de diálogo no disponible');
  }else if(a.kind==='resolved-social'){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-access'){
@@ -246,15 +322,20 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],perDay=new Map(),adventure=emptyAdventure();
+ let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],innVisits=[],perDay=new Map(),adventure=emptyAdventure();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
   if(exclusiveAdventure(adventure)&&!isAdventureAction(a?.kind))fail("debes resolver el duelo o recuperarte antes de otra acción");
-  tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
+  const minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
+  if(s.locationId===vado&&placeId===inn&&!innActionWithin(a.kind,minutes,innBudget(tick)))fail('debes reservar la salida de la posada antes del cierre');
+  tick+=minutes;
   if(tick>MAX)fail('límite de simulación');
   if(isAdventureAction(a.kind)){
    if(['sira-duel-start-v1','sira-duel-decline-v1'].includes(a.kind)&&siraDuelRefused(dialogue,relationshipView(priorContinuity(s,events),sira,s.heroId)))fail('Sira rechaza el duelo por la amenaza pendiente');
    advanceAdventure(adventure,a,expected,s.locationId,placeId,tick,MAX-departure);
+  }else if(a.kind==='inn-enter-v1'||a.kind==='inn-exit-v1'){
+   const target=a.kind==='inn-enter-v1'?inn:villa;
+   innVisits.push({kind:a.kind,fromId:placeId,toId:target,departedAt:departure,arrivedAt:tick});placeId=target;
   }else if(a.kind==='travel'||a.kind==='travel-funded'){
    const route=routeFrom(placeId),funded=a.kind==='travel-funded';
    const legacyUnits=Math.ceil(route.minutes/DAY),required=funded?route.requiredSupplies:{grain:legacyUnits,water:legacyUnits};
@@ -283,7 +364,7 @@ function replayFacts(s,expected){
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
   }else if(a.kind==='dialogue-choice'){
    const prior=priorContinuity(s,events),history=dialogue.filter(x=>x.npcId===a.npcId),relation=relationshipView(prior,a.npcId,s.heroId);
-   const result=a.npcId===maela?resolveDialogue(a,history,relation,purchases,tick-15):resolveSiraDialogue(a,history,relation,adventure.hero,tick-15,expected);
+   const result=a.npcId===maela?resolveDialogue(a,history,relation,purchases,tick-15):a.npcId===sira?resolveSiraDialogue(a,history,relation,adventure.hero,tick-15,expected):resolveElianDialogue(a,history,dialogue.filter(x=>x.npcId===sira),relation,tick-15);
    const recordId='verified:gameplay-action:'+(i+1);
    const {outcome,proofId,...exchange}=result;
    dialogue.push({npcId:a.npcId,tick,...exchange,recordId});
@@ -305,7 +386,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState,adventure};
+ return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,innVisits,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState,adventure};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -419,11 +500,11 @@ export function gameplayAdventureView(s,expected){
 export function gameplayDialogueView(s,expected){
  const facts=replayFacts(s,expected),options=[],history=facts.dialogue;
  const localHistory=id=>history.filter(x=>x.npcId===id);
- const maelaHistory=localHistory(maela),siraHistory=localHistory(sira);
- if(MAX-facts.tick>=15&&!exclusiveAdventure(facts.adventure)){
+ const maelaHistory=localHistory(maela),siraHistory=localHistory(sira),elianHistory=localHistory(elian);
+ if(MAX-facts.tick>=15&&!exclusiveAdventure(facts.adventure)&&(!(s.locationId===vado&&facts.placeId===inn)||innBudget(facts.tick)>=15)){
   for(const n of present(facts.placeId,facts.tick)){
    const relation=relationshipView(facts.continuity,n.id,s.heroId);
-   const choices=n.id===maela&&facts.placeId===vado?dialogueChoices(maelaHistory,relation,facts.purchases,facts.tick):n.id===sira&&facts.placeId===villa?siraDialogueChoices(siraHistory,relation,facts.adventure.hero,facts.tick):[];
+   const choices=n.id===maela&&facts.placeId===vado?dialogueChoices(maelaHistory,relation,facts.purchases,facts.tick):n.id===sira&&facts.placeId===villa?siraDialogueChoices(siraHistory,relation,facts.adventure.hero,facts.tick):n.id===elian&&facts.placeId===inn&&s.locationId===vado?elianDialogueChoices(elianHistory,siraHistory,relation,facts.tick):[];
    options.push(...choices.map(x=>({kind:'dialogue-choice',npcId:n.id,npcName:n.name,...x,minutes:15})));
   }
  }
@@ -434,6 +515,8 @@ export function gameplayDialogueView(s,expected){
  if(pledge)commitments.push({kind:'receipt',status:used.has('submit-receipt')?'fulfilled':promisedReceipt(maelaHistory,facts.purchases,facts.tick)?'ready':'awaiting-purchase'});
  if(retraction)commitments.push({kind:'retraction',status:used.has('review-retraction')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(retraction.tick/DAY)?'ready':'awaiting-review'});
  if(apology)commitments.push({kind:'sira-reconciliation',status:siraHistory.some(x=>x.choiceId==='sira-reconcile-v1')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(apology.tick/DAY)?'ready':'awaiting-review'});
+ const elianApology=elianHistory.find(x=>x.choiceId==='elian-apologize-v1');
+ if(elianApology)commitments.push({kind:'elian-reconciliation',status:elianHistory.some(x=>x.choiceId==='elian-retract-v1')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(elianApology.tick/DAY)?'ready':'awaiting-review'});
  return freeze({options,history:history.map(({recordId,topic,...x})=>({...x,npcName:cast.get(x.npcId).name})),commitments});
 }
 export function gameplayTravelView(s,expected){
@@ -443,7 +526,9 @@ export function gameplayTravelView(s,expected){
   const supplied=hasSupplies(route.requiredSupplies,stock),withinLimit=facts.tick+route.minutes+route.returnMinutes<=MAX;
   routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});
  }
- return freeze({routes,history:facts.journeys.map(x=>({...x}))});
+ const inside=facts.placeId===inn,atVilla=facts.placeId===villa;
+ const interior=s.locationId===vado&&(inside||atVilla||facts.innVisits.length)?{id:inn,name:locations.get(inn).name,parentId:villa,parentName:locations.get(villa).name,inside,firstEnteredAt:facts.innVisits.find(x=>x.kind==='inn-enter-v1')?.arrivedAt??null,history:facts.innVisits.map(x=>({...x})),actionBudget:inside?innBudget(facts.tick):null,action:inside?{kind:'inn-exit-v1',minutes:15,available:MAX-facts.tick>=15}:atVilla?{kind:'inn-enter-v1',minutes:15,available:innOpening(facts.tick)>=30,reason:innOpening(facts.tick)>=30?null:'closed-or-insufficient-time'}:null}:null;
+ return freeze({routes,history:facts.journeys.map(x=>({...x})),...(interior?{interior}:{})});
 }
 // Internal dialogue packet for a currently available individual, never a global player-facing feed.
 export function gameplaySocialContext(s,expected,npcId){

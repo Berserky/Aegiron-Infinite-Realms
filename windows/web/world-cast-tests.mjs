@@ -2196,3 +2196,109 @@ test('W08.5.19c dialogue: optional hero-independent alternatives, exact opening,
  const before=await storage.read();await assert.rejects(commitGameplaySession(storage,id,siraIntent(siraTopic('ask-terms')),v.scene.revision),/no disponible/);
  assert.equal(await storage.read(),before);assert.equal(v.dialogue.length,2);
 });
+
+// W08.5.19d candidate interior: pure replay exercises boundary permutations
+// without repeatedly simulating the whole economy; one real controller/transfer
+// path below still validates settled purchases, CAS, world state and UI projection.
+import {gameplayTravelView,gameplayDialogueView} from './gameplay-session.mjs';
+const innPlace='place:ultima-lumbre',innEnter={kind:'inn-enter-v1'},innExit={kind:'inn-exit-v1'};
+const elianIntent=id=>({kind:'dialogue-choice',npcId:'npc:elian',choiceId:'elian-'+id+'-v1'});
+const innId={campaignId:'campaign:inn-replay',heroId:'hero:inn'};
+const appendInn=(s,...actions)=>({...s,revision:s.revision+actions.length,actions:[...s.actions,...actions]});
+function waitActions(minutes){
+ const actions=[];for(const [kind,n] of [['rest-time',480],['wait-hour',60],['wait-quarter',15]])while(minutes>=n){actions.push({kind});minutes-=n}
+ assert.equal(minutes,0);return actions;
+}
+function innJournalAt(minute){
+ // Exactly the existing confirmed 118-hour route and six units of each good for both directions.
+ const actions=[{kind:'market-buy',commodityId:'grain',quantity:6,maxUnitCopper:4},{kind:'market-buy',commodityId:'water',quantity:6,maxUnitCopper:5},{...travelIntent(travelVilla),kind:'travel-funded'}];
+ const arrive=118*60+30,wait=(minute-arrive%1440+1440)%1440;
+ return {version:1,canonId:castCanon.canonId,canonVersion:castCanon.canonVersion,...innId,locationId:localMarketPlace,revision:actions.length+waitActions(wait).length,actions:[...actions,...waitActions(wait)]};
+}
+const innTravel=s=>gameplayTravelView(s,innId);
+const innDialogue=s=>gameplayDialogueView(s,innId);
+test('W08.5.19d inn: canonical parent, opening windows, exit reservation, no teleportation, no free lodging or duplicate discovery',()=>{
+ for(const [minute,available] of [[465,false],[480,true],[810,true],[825,false],[840,false],[1080,true],[1290,true],[1305,false],[1320,false]]){
+  const s=innJournalAt(minute),v=innTravel(s);
+  assert.equal(v.interior.action.available,available);assert.equal(v.interior.firstEnteredAt,null);
+  if(!available)assert.throws(()=>innTravel(appendInn(s,innEnter)),/no disponible/);
+ }
+ const close=innJournalAt(810),inside=appendInn(close,innEnter),v=innTravel(inside);
+ assert.equal(v.interior.inside,true);assert.equal(v.interior.actionBudget,0);assert.equal(v.routes.length,0);assert.equal(v.interior.history.length,1);
+ assert.equal(innDialogue(inside).options.length,0);
+ for(const a of [{kind:'wait-quarter'},elianIntent('ask-forest'),{kind:'rest-time'},{kind:'resolved-social',npcId:'npc:elian',outcome:'help'}])assert.throws(()=>innTravel(appendInn(inside,a)),/reservar la salida/);
+ assert.throws(()=>innTravel(appendInn(inside,innEnter)),/no disponible/);
+ const exited=appendInn(inside,innExit),out=innTravel(exited);
+ assert.equal(out.interior.inside,false);assert.equal(out.interior.firstEnteredAt,v.interior.firstEnteredAt);assert.equal(out.routes[0].toId,localMarketPlace);
+ assert.equal(out.interior.action.available,false);assert.equal(out.interior.history.length,2);
+ assert.throws(()=>innTravel(appendInn(exited,innExit)),/no disponible/);
+ const reopen=appendInn(exited,...waitActions(240),innEnter),again=innTravel(reopen);
+ assert.equal(again.interior.history.length,3);assert.equal(again.interior.firstEnteredAt,v.interior.firstEnteredAt);
+ assert.throws(()=>innTravel(appendInn(innJournalAt(600),{...innEnter,toId:'place:bosque-cenizas'})),/no disponible/);
+ assert.throws(()=>innTravel(appendInn({...close,actions:[],revision:0},innEnter)),/no disponible/);
+ assert.equal(castCanon.locations.find(p=>p.id===innPlace).availability,'planned');
+});
+test('W08.5.19d inn dialogue: genuine prior Sira testimony only, alternative without Sira, no private secrets or remote actions',()=>{
+ const base=innJournalAt(600),noSira=appendInn(base,innEnter,elianIntent('ask-forest'));
+ assert.ok(!innDialogue(noSira).options.some(o=>o.choiceId==='elian-compare-sira-v1'));
+ assert.throws(()=>innDialogue(appendInn(noSira,elianIntent('compare-sira'))),/incompatible/);
+ const uncertain=appendInn(noSira,elianIntent('note-uncertainty'));
+ assert.equal(innDialogue(uncertain).history.at(-1).npcName,'Elian Sorel');
+ assert.ok(!innDialogue(uncertain).options.some(o=>o.choiceId==='elian-note-uncertainty-v1'));
+ const both=appendInn(base,siraIntent(siraTopic('ask-forest')),innEnter,elianIntent('ask-forest'));
+ assert.ok(innDialogue(both).options.some(o=>o.choiceId==='elian-compare-sira-v1'));
+ const compared=appendInn(both,elianIntent('compare-sira')),v=innDialogue(compared);
+ assert.deepEqual(v.history.map(x=>x.npcId),['npc:sira','npc:elian','npc:elian']);
+ assert.deepEqual(v.history.at(-1).knowledge,{factId:'fact:incendio-cenizas',certainty:'testimony',detail:'coincidencia-sin-verificacion-independiente'});
+ assert.match(v.history.at(-1).reply,/no significa que sean dos testigos independientes/);
+ assert.ok(!v.options.some(o=>o.choiceId==='elian-note-uncertainty-v1'));
+ assert.ok(!JSON.stringify(v).includes('familia endeudada'));
+ assert.throws(()=>innDialogue(appendInn(compared,{...elianIntent('compare-sira'),factId:'fact:incendio-cenizas'})),/no disponible/);
+ assert.throws(()=>innDialogue(appendInn(base,elianIntent('ask-forest'))),/no disponible/);
+ assert.throws(()=>innDialogue(appendInn(compared,siraIntent(siraTopic('ask-terms')))),/no disponible/);
+ assert.throws(()=>innTravel(appendInn(compared,{...travelIntent(localMarketPlace),kind:'travel-funded'})),/ruta de viaje/);
+ assert.throws(()=>innTravel(appendInn(compared,{kind:'market-access'})),/mercado/);
+});
+test('W08.5.19d inn dialogue: Elian refuses coercion, retains harm and repairs separately after explicit next-day visit',()=>{
+ const base=appendInn(innJournalAt(600),innEnter,elianIntent('ask-hospitality'));
+ const respect=appendInn(base,elianIntent('respect-hospitality'));
+ assert.equal(gameplaySocialContext(respect,innId,'npc:elian').relationship.trust,0);
+ assert.throws(()=>innDialogue(appendInn(respect,elianIntent('threaten-exclusion'))),/incompatible/);
+ const harm=appendInn(base,elianIntent('threaten-exclusion'),elianIntent('ask-forest'),elianIntent('apologize'));
+ const c=gameplaySocialContext(harm,innId,'npc:elian');
+ assert.equal(c.relationship.unresolvedHarm,1);assert.equal(c.relationship.trust,-14);assert.equal(innDialogue(harm).history.at(-2).knowledge,undefined);
+ assert.equal(innDialogue(harm).commitments.at(-1).status,'awaiting-review');
+ assert.throws(()=>innDialogue(appendInn(harm,elianIntent('retract'))),/incompatible/);
+ const day2=appendInn(harm,innExit,...waitActions(1440-90),innEnter);
+ assert.equal(innDialogue(day2).commitments.at(-1).status,'ready');
+ const repaired=appendInn(day2,elianIntent('retract')),r=gameplaySocialContext(repaired,innId,'npc:elian');
+ assert.equal(r.relationship.unresolvedHarm,0);assert.equal(r.relationship.trust,-2);assert.equal(innDialogue(repaired).commitments.at(-1).status,'reviewed');
+ assert.deepEqual(r.memory.map(x=>x.kind),['threat','apology','restitution']);
+ assert.throws(()=>innDialogue(appendInn(repaired,elianIntent('retract'))),/incompatible/);
+ assert.equal(innTravel(repaired).interior.history.length,3);
+});
+test('W08.5.19d inn: actual controller arrival, atomic entry, wallet and local choices, transfer/recovery and explicit exit',async()=>{
+ const a=await reachSira(23),before=await a.view(),cmd=controllerCommand(before,innEnter),raw=await a.storage.read();
+ assert.equal(before.travel.interior.action.kind,'inn-enter-v1');assert.equal(before.travel.interior.firstEnteredAt,null);
+ assert.equal((await a.step({...innEnter,toId:'place:bosque-cenizas'})).status,'rejected');
+ assert.equal(await a.storage.read(),raw);
+ const bad={read:a.storage.read,compareAndSwap:async()=>{throw Error('disk')}};
+ assert.equal((await executeCanonicalScenario(bad,a.identity,cmd)).status,'write-failed');
+ const results=await Promise.all([executeCanonicalScenario(a.storage,a.identity,cmd),executeCanonicalScenario(a.storage,a.identity,cmd)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),['committed','conflict']);
+ let v=await a.view();assert.equal(v.scene.location.id,innPlace);assert.equal(v.scene.tick,before.scene.tick+15);
+ assert.equal(v.travel.interior.firstEnteredAt,v.scene.tick);assert.deepEqual(v.wallet,before.wallet);assert.equal(v.market,null);
+ assert.ok(v.scene.scheduledPeople.some(n=>n.id==='npc:elian'));assert.ok(!v.scene.scheduledPeople.some(n=>n.id==='npc:sira'));
+ assert.ok(!v.options.some(o=>['travel','market-access','rest-time','sira-duel-start-v1'].includes(o.kind)));
+ assert.equal((await a.step(elianIntent('ask-forest'))).status,'committed');
+ v=await a.view();assert.equal(v.dialogue.at(-1).npcName,'Elian Sorel');
+ const ex=await exportCanonicalCampaign(a.storage,a.identity),info=await canonicalArchiveInfo(ex.raw,a.identity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,a.identity,ex.raw,info.token)).status,'committed');
+ assert.deepEqual(await candidateView(target,a.identity),v);
+ const slots=JSON.parse(await target.read());slots.primary='damaged';target.replace(JSON.stringify(slots));const rec=await canonicalArchiveInfo(await target.read(),a.identity);
+ assert.equal((await recoverCanonicalCampaign(target,a.identity,rec.revision,rec.token)).status,'committed');
+ const restored=await candidateView(target,a.identity);assert.equal(restored.scene.location.id,innPlace);assert.equal(restored.dialogue.length,0);assert.equal(restored.travel.interior.firstEnteredAt,v.travel.interior.firstEnteredAt);
+ assert.equal((await a.step(innExit)).status,'committed');
+ const end=await a.view();assert.equal(end.scene.location.id,travelVilla);assert.deepEqual(end.wallet,before.wallet);assert.equal(end.travel.interior.history.length,2);assert.equal(end.travel.interior.firstEnteredAt,v.travel.interior.firstEnteredAt);
+ assert.ok(!end.options.some(o=>o.npcId==='npc:elian'));assert.ok(end.options.some(o=>o.kind==='travel'));
+});

@@ -1,7 +1,7 @@
 // W08.5 candidate: one public command boundary for the canonical preview only.
 // No UI activation, narrative authority, pilot save migration or new effects.
 import {validCanonicalHero,isAdventureAction} from './canonical-adventure.mjs';
-import {gameplayAdventureView,inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayMarketAccess,gameplayWalletView,gameplayTravelView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
+import {innActionWithin,gameplayAdventureView,inspectGameplaySession,gameplaySessionView,gameplayMarketView,gameplayMarketAccess,gameplayWalletView,gameplayTravelView,gameplayInstitutionView,gameplayDialogueView,commitGameplaySession} from './gameplay-session.mjs';
 const exact=(o,keys)=>!!o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o)}return o};
 const time=[['wait-quarter',15],['wait-hour',60],['rest-time',480]];
@@ -18,7 +18,8 @@ function project(s,identity,snapshot){
  if(access.canRisk)options.push({kind:'market-risk',minutes:15});
  if(access.canMerchant)options.push({kind:'market-merchant',minutes:15});
  const local=gameplayInstitutionView(s,identity),dialogue=gameplayDialogueView(s,identity),travel=gameplayTravelView(s,identity);
- const wallet=market?.wallet??(travel.routes.length?gameplayWalletView(s,identity):null);
+ const wallet=market?.wallet??(travel.routes.length||travel.interior?.inside?gameplayWalletView(s,identity):null);
+ if(travel.interior?.action?.available)options.push({kind:travel.interior.action.kind,minutes:travel.interior.action.minutes});
  for(const r of travel.routes)if(r.available)options.push({kind:'travel',connectionId:r.connectionId,toId:r.toId,minutes:r.minutes});
  options.push(...dialogue.options,...adventure.options);
  if(scene.remainingMinutes>=15){
@@ -31,7 +32,7 @@ function project(s,identity,snapshot){
   }
   if(local.remainingActs>0)for(const f of local.institutions)for(const kind of f.actions)options.push({kind,factionId:f.id,minutes:15});
  }
- return freeze({mode:'preview',snapshot,scene,market,wallet,travel,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,adventure,options:adventure.exclusive?adventure.options:options});
+ return freeze({mode:'preview',snapshot,scene,market,wallet,travel,institutions:local.institutions,dialogue:dialogue.history,commitments:dialogue.commitments,adventure,options:adventure.exclusive?adventure.options:travel.interior?.inside?options.filter(o=>innActionWithin(o.kind,o.minutes,travel.interior.actionBudget)):options});
 }
 export async function gameplayControllerView(storage,identity){
  const raw=await storage.read(),loaded=await inspectGameplaySession(raw,identity);
@@ -44,6 +45,7 @@ function resolve(a,options){
   if(a.kind==='hero-create-v1'?validCanonicalHero(a):exact(a,['kind']))return {...a};
   return null;
  }
+ if(['inn-enter-v1','inn-exit-v1'].includes(a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
  if(time.some(([kind])=>kind===a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {kind:a.kind};
  if(['market-access','market-supply','market-risk','market-merchant'].includes(a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
  if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a,kind:'travel-funded'};

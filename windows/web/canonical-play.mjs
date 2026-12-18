@@ -88,7 +88,7 @@ function render(v){
  const dialogue=$('dialogue-options');dialogue.replaceChildren();
  const choices=v.options.filter(o=>o.kind==='dialogue-choice');
  if(choices.length){for(const npcId of new Set(choices.map(o=>o.npcId))){const group=choices.filter(o=>o.npcId===npcId);const block=el('div');block.className='entry';block.dataset.npc=npcId;block.append(el('h3',group[0].npcName));const actions=el('div');actions.className='actions';for(const o of group){const b=button(o.label,()=>act({kind:o.kind,npcId:o.npcId,choiceId:o.choiceId},v));b.dataset.choice=o.choiceId;actions.append(b)}block.append(actions);dialogue.append(block)}}else dialogue.append(el('p','No hay nuevas opciones de diálogo en este momento.'));
- const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'},'sira-reconciliation':{'awaiting-review':'Sira pidió espacio: vuelve otro día.','ready':'Puedes hablar con Sira para retirar la exigencia.','reviewed':'Sira aceptó la retirada; no significa perdón.'}};
+ const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'},'sira-reconciliation':{'awaiting-review':'Sira pidió espacio: vuelve otro día.','ready':'Puedes hablar con Sira para retirar la exigencia.','reviewed':'Sira aceptó la retirada; no significa perdón.'},'elian-reconciliation':{'awaiting-review':'Elian pidió que vuelvas otro día a retirar la exigencia.','ready':'Puedes volver a la posada para retirar la exigencia ante Elian.','reviewed':'Elian aceptó la retirada; la confianza no se recupera automáticamente.'}};
  list('social-commitments',v.commitments.map(c=>commitmentLabels[c.kind][c.status]),'Sin compromisos documentados.');
  $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p',x.npcName+': '+x.reply));if(x.check){const c=x.check;row.append(el('p',c.skill+': d20 '+c.natural+(c.bonus>=0?' + '+c.bonus:' − '+Math.abs(c.bonus))+' = '+c.total+' / CD '+c.dc+' · '+(c.success?'Éxito':'Fallo')))}if(x.knowledge)row.append(el('small','Información recibida: testimonio, no certeza.'));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
  list('inventory',Object.entries(v.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
@@ -136,6 +136,21 @@ function render(v){
  }
  const travel=$('travel-options');travel.replaceChildren();
  for(const r of v.travel.routes){const row=el('div');row.className='entry';row.append(el('h3',r.destination),el('p',r.distanceKm+' km · '+r.minutes/60+' horas a pie · Provisiones: '+r.supplies.grain+' sacos de grano y '+r.supplies.water+' barriles de agua (consumo real al partir, sin peaje).'+(r.returnReserve.grain?' Lleva además '+r.returnReserve.grain+' sacos y '+r.returnReserve.water+' barriles para regresar; no dependas de las existencias del destino.':'')));if(r.available){const b=button('Viajar a '+r.destination,()=>act({kind:'travel',connectionId:r.connectionId,toId:r.toId},v));b.dataset.destination=r.toId;row.append(b)}else row.append(el('p',r.reason==='time-limit'?'No hay tiempo suficiente para este viaje y, si corresponde, el regreso.':'Provisiones insuficientes.'));travel.append(row)}
+ const interior=v.travel.interior;
+ if(interior){
+  const panel=el('div');panel.className='entry';panel.id='inn-access';
+  panel.append(el('h3',interior.parentName+' / '+interior.name));
+  if(interior.firstEnteredAt!==null)panel.append(el('p','Descubierto · día '+(Math.floor(interior.firstEnteredAt/1440)+1)+' · visita registrada.'));
+  if(interior.inside){
+   panel.append(el('p','Has entrado en la sala común. Tiempo disponible antes de reservar la salida: '+interior.actionBudget+' min. Sin alojamiento ni curación automática.'));
+   if(interior.actionBudget<15)panel.append(el('p','La atención termina. Debes salir antes del cierre.'));
+  }else if(interior.action)panel.append(el('p','Atención de Elian: 08:00–14:00 y 18:00–22:00. Entrada y salida de 15 min cada una.'));
+  const o=v.options.find(x=>x.kind===interior.action?.kind);
+  if(o){const b=button(o.label,()=>act({kind:o.kind},v));b.dataset.interior=o.kind;panel.append(b)}
+  else if(interior.action&&!interior.inside)panel.append(el('p','Entrada no disponible: fuera de horario o sin tiempo para salir.'));
+  for(const visit of interior.history){panel.append(el('small',(visit.kind==='inn-enter-v1'?'Entrada':'Salida')+' · día '+(Math.floor(visit.arrivedAt/1440)+1)+' · minuto '+visit.arrivedAt))}
+  travel.prepend(panel);
+ }
  list('travel-history',v.travel.history.map(j=>'De '+j.fromId.slice(6)+' a '+j.toId.slice(6)+' · minuto '+j.arrivedAt+' · consumo: '+j.consumed.grain+' grano, '+j.consumed.water+' agua'),'Sin viajes registrados.');
  $('institutions').replaceChildren(...v.institutions.map(f=>{
   const row=el('div');row.className='entry';row.dataset.faction=f.id;row.append(el('h3',f.name),el('p',memberships[f.membershipStatus]||f.membershipStatus));

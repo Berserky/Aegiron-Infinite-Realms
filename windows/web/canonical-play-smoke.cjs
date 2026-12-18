@@ -151,8 +151,32 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.equal(await adventure.locator('[data-npc="npc:elian"]').count(),0);
  assert.ok(await adventure.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'10-canonical-dialogue.png'),fullPage:true});
+ const walletBeforeInn=await adventure.locator('#wallet').innerText();
+ await adventure.locator('[data-interior="inn-enter-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='16',{},{timeout:60000});
+ assert.match(await adventure.locator('#location').innerText(),/La Última Lumbre/);
+ assert.match(await adventure.locator('#inn-access').innerText(),/Descubierto/);
+ assert.equal(await adventure.locator('[data-destination]').count(),0);
+ assert.equal(await adventure.locator('[data-npc="npc:sira"]').count(),0);
+ await adventure.locator('[data-npc="npc:elian"] [data-choice="elian-ask-forest-v1"]').click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='17',{},{timeout:60000});
+ await adventure.locator('[data-choice="elian-compare-sira-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='18',{},{timeout:60000});
+ assert.match(await adventure.locator('#dialogue-history').innerText(),/Elian Sorel: Si Sira oyó lo mismo/);
+ assert.match(await adventure.locator('#dialogue-history').innerText(),/no significa que sean dos testigos independientes/);
+ const innHistory=await adventure.locator('#dialogue-history').innerText();
+ await adventure.reload();await adventure.locator('#game').waitFor({state:'visible',timeout:60000});
+ assert.match(await adventure.locator('#location').innerText(),/La Última Lumbre/);
+ assert.equal(await adventure.locator('#dialogue-history').innerText(),innHistory);
+ assert.equal(await adventure.locator('#wallet').innerText(),walletBeforeInn);
+ assert.ok(await adventure.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'11-canonical-inn.png'),fullPage:true});
+ await adventure.locator('[data-interior="inn-exit-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='19',{},{timeout:60000});
+ assert.match(await adventure.locator('#location').innerText(),/Villa de Valdoria/);
+ assert.match(await adventure.locator('#inn-access').innerText(),/Descubierto/);
+ assert.equal(await adventure.locator('[data-npc="npc:elian"]').count(),0);
+ assert.equal(await adventure.locator('#wallet').innerText(),walletBeforeInn);
+
 
  await adventure.close();
 
- assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero, persistent hazard, tactical duel and multiactor dialogue');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero, persistent hazard, tactical duel, multiactor dialogue and first canonical interior');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
