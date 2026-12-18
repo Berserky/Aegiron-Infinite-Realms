@@ -49,7 +49,7 @@ function renderDuel(v,root){
  root.append(el('h3','Duelo con '+d.name),el('p',d.description));
  const statuses={pending:'Sin comenzar',active:'En combate',declined:'Declinado',won:'Victoria',yielded:'Rendición',defeated:'Derrota',draw:'Empate por límite de rondas'};
  root.append(el('p','Estado: '+statuses[d.status]));
- if(d.status==='pending'&&!v.options.some(o=>o.kind==='sira-duel-start-v1')){
+ if(d.status==='pending'&&!d.refused&&!v.options.some(o=>o.kind==='sira-duel-start-v1')){
   root.append(el('p','Sira propone el duelo durante su horario de atención si quedan suficientes minutos. Puedes continuar sin combatir.'));
  }
  if(d.status!=='pending'&&d.status!=='declined'){
@@ -87,10 +87,10 @@ function render(v){
  list('people',s.scheduledPeople.map(p=>p.name+' — '+p.occupation),'Nadie disponible en este momento.');
  const dialogue=$('dialogue-options');dialogue.replaceChildren();
  const choices=v.options.filter(o=>o.kind==='dialogue-choice');
- if(choices.length){dialogue.append(el('h3','Maela Vard — Elige tu intención'));const actions=el('div');actions.className='actions';for(const o of choices){const b=button(o.label,()=>act({kind:o.kind,npcId:o.npcId,choiceId:o.choiceId},v));b.dataset.choice=o.choiceId;actions.append(b)}dialogue.append(actions)}else dialogue.append(el('p','No hay nuevas opciones de diálogo en este momento.'));
- const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'}};
+ if(choices.length){for(const npcId of new Set(choices.map(o=>o.npcId))){const group=choices.filter(o=>o.npcId===npcId);const block=el('div');block.className='entry';block.dataset.npc=npcId;block.append(el('h3',group[0].npcName));const actions=el('div');actions.className='actions';for(const o of group){const b=button(o.label,()=>act({kind:o.kind,npcId:o.npcId,choiceId:o.choiceId},v));b.dataset.choice=o.choiceId;actions.append(b)}block.append(actions);dialogue.append(block)}}else dialogue.append(el('p','No hay nuevas opciones de diálogo en este momento.'));
+ const commitmentLabels={receipt:{'awaiting-purchase':'Recibo comprometido: realiza una compra nueva en el mercado.','ready':'Recibo disponible: vuelve con Maela en su horario.','fulfilled':'Recibo presentado; compromiso cumplido.'},retraction:{'awaiting-review':'Retractación registrada: espera al día siguiente.','ready':'Retractación pendiente de revisión con Maela.','reviewed':'Retractación revisada.'},'sira-reconciliation':{'awaiting-review':'Sira pidió espacio: vuelve otro día.','ready':'Puedes hablar con Sira para retirar la exigencia.','reviewed':'Sira aceptó la retirada; no significa perdón.'}};
  list('social-commitments',v.commitments.map(c=>commitmentLabels[c.kind][c.status]),'Sin compromisos documentados.');
- $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p','Maela Vard: '+x.reply));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
+ $('dialogue-history').replaceChildren(...(v.dialogue.length?v.dialogue.map(x=>{const row=el('div');row.className='entry';row.append(el('h4',x.label),el('p',x.npcName+': '+x.reply));if(x.check){const c=x.check;row.append(el('p',c.skill+': d20 '+c.natural+(c.bonus>=0?' + '+c.bonus:' − '+Math.abs(c.bonus))+' = '+c.total+' / CD '+c.dc+' · '+(c.success?'Éxito':'Fallo')))}if(x.knowledge)row.append(el('small','Información recibida: testimonio, no certeza.'));return row}):[el('p','Todavía no hay conversaciones registradas.')]));
  list('inventory',Object.entries(v.wallet.stock).filter(([,q])=>q>0).map(([id,q])=>(names.get(id)||id)+': '+q),'Sin mercancías.');
  $('time-actions').replaceChildren(...v.options.filter(o=>['wait-quarter','wait-hour','rest-time'].includes(o.kind)).map(o=>button(o.label,()=>act({kind:o.kind},v))));
  $('market').replaceChildren(...(v.market?v.market.quotes.map(q=>{

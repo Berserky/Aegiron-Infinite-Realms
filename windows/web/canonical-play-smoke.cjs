@@ -134,7 +134,25 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await adventure.locator('[data-duel="sira-duel-yield-v1"]').click();await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='13',{},{timeout:60000});
  assert.match(await adventure.locator('#duel-content').innerText(),/Rendición/);assert.equal(await adventure.locator('[data-outside-combat]').first().isVisible(),true);assert.equal(await adventure.locator('[data-duel="sira-duel-start-v1"]').count(),0);
  if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'09-canonical-duel.png'),fullPage:true});
+ // Dialogue is no longer hard-coded to Maela: Sira's testimony and skill
+ // result are journal-derived and survive a real IndexedDB reload.
+ await adventure.locator('[data-npc="npc:sira"] [data-choice="sira-ask-forest-v1"]').click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='14',{},{timeout:60000});
+ assert.match(await adventure.locator('#dialogue-history').innerText(),/Sira Neral: Los habitantes cuentan/);
+ assert.match(await adventure.locator('#dialogue-history').innerText(),/testimonio, no certeza/);
+ await adventure.locator('[data-choice="sira-clarify-source-v1"]').click();
+ await adventure.waitForFunction(()=>document.getElementById('revision').textContent==='15',{},{timeout:60000});
+ const dialogueText=await adventure.locator('#dialogue-history').innerText();
+ assert.match(dialogueText,/Persuasión: d20 3 \+ 0 = 3 \/ CD 12 · Fallo/);
+ assert.equal(await adventure.locator('[data-choice="sira-clarify-source-v1"]').count(),0);
+ await adventure.reload();await adventure.locator('#game').waitFor({state:'visible',timeout:60000});
+ assert.equal(await adventure.locator('#dialogue-history').innerText(),dialogueText);
+ assert.equal(await adventure.locator('[data-choice="sira-accept-uncertainty-v1"]').count(),1);
+ assert.equal(await adventure.locator('[data-npc="npc:elian"]').count(),0);
+ assert.ok(await adventure.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(process.env.QA_SCREEN_DIR)await adventure.screenshot({path:path.join(process.env.QA_SCREEN_DIR,'10-canonical-dialogue.png'),fullPage:true});
+
  await adventure.close();
 
- assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero, persistent hazard and tactical duel');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout, canonical hero, persistent hazard, tactical duel and multiactor dialogue');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

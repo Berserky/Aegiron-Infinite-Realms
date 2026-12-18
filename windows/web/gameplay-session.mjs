@@ -4,6 +4,7 @@
 import {isAdventureAction,adventureMinutes,emptyAdventure,advanceAdventure,adventureView,exclusiveAdventure} from './canonical-adventure.mjs';
 import {castCanon,castIdentities} from './world-cast.mjs';
 import {connections} from './world-connectivity.mjs';
+import {checkAbility,skills} from './engine.mjs';
 import {plannedRoutine,knownFacts} from './character-life.mjs';
 import {visitorSocialBoundary} from './npc-autonomy.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
@@ -129,6 +130,87 @@ function resolveDialogue(a,history,relation,purchases,tick){
  }
  return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId};
 }
+// W08.5.19c: versioned Sira repertoire. Maela's historical choices and
+// evidence rules remain unchanged. Knowledge is testimony, never universal truth.
+const sira='npc:sira';
+const siraChoices=freeze([
+ {choiceId:'sira-ask-forest-v1',label:'Preguntar por el incendio del bosque'},
+ {choiceId:'sira-clarify-source-v1',label:'Contrastar el relato con tacto · Persuasión CD 12',skill:'Persuasión',dc:12},
+ {choiceId:'sira-accept-uncertainty-v1',label:'Aceptar que el relato no es una certeza'},
+ {choiceId:'sira-ask-terms-v1',label:'Preguntar por qué trabaja sin jurar obediencia'},
+ {choiceId:'sira-respect-terms-v1',label:'Respetar su independencia y cerrar el tema'},
+ {choiceId:'sira-threaten-v1',label:'Amenazarla para exigir que te obedezca'},
+ {choiceId:'sira-apologize-v1',label:'Reconocer la amenaza y pedir disculpas'},
+ {choiceId:'sira-reconcile-v1',label:'Retirar la exigencia ante Sira, sin condiciones'}
+]);
+const siraTestimony=knownFacts(sira).find(k=>k.factId==='fact:incendio-cenizas'&&k.certainty==='testimony');
+if(!siraTestimony||!castCanon.facts.some(f=>f.id===siraTestimony.factId))fail('testimonio canónico incompatible');
+function siraDialogueChoices(history,relation,hero,tick){
+ const used=new Set(history.map(x=>x.choiceId)),guarded=visitorSocialBoundary(relation);
+ const heard=history.some(x=>x.topic==='forest'),terms=history.some(x=>x.topic==='terms');
+ const apology=history.find(x=>x.choiceId==='sira-apologize-v1');
+ return siraChoices.filter(x=>{
+  if(used.has(x.choiceId))return false;
+  switch(x.choiceId){
+  case 'sira-clarify-source-v1':return heard&&!guarded&&!!hero&&hero.hp>0&&!used.has('sira-accept-uncertainty-v1');
+  case 'sira-accept-uncertainty-v1':return heard&&!guarded;
+  case 'sira-respect-terms-v1':case 'sira-threaten-v1':return terms&&!guarded&&!used.has('sira-respect-terms-v1')&&!used.has('sira-threaten-v1');
+  case 'sira-apologize-v1':return used.has('sira-threaten-v1')&&relation.unresolvedHarm>0;
+  case 'sira-reconcile-v1':return !!apology&&relation.unresolvedHarm>0&&Math.floor(tick/DAY)>Math.floor(apology.tick/DAY);
+  default:return true;
+  }
+ });
+}
+// Fixed per-campaign/hero/topic d20, independent of retries and clock. This
+// is reproducibility, not anti-cheat. Do not change v1 after release.
+function siraDialogueDie(expected){
+ let h=2166136261;
+ for(const c of JSON.stringify([expected.campaignId,expected.heroId,sira,'sira-clarify-source-v1']))h=Math.imul(h^c.charCodeAt(0),16777619);
+ for(let n=0;;n++){
+  let x=(h+Math.imul(n+1,0x9e3779b9))|0;
+  x=Math.imul(x^(x>>>16),0x85ebca6b);x=Math.imul(x^(x>>>13),0xc2b2ae35);x=(x^(x>>>16))>>>0;
+  if(x<4294967280)return x%20+1;
+ }
+}
+function resolveSiraDialogue(a,history,relation,hero,tick,expected){
+ const choice=siraDialogueChoices(history,relation,hero,tick).find(x=>x.choiceId===a.choiceId);
+ if(!choice)fail('elección de diálogo incompatible o repetida');
+ const guarded=visitorSocialBoundary(relation);
+ let reply,outcome=null,proofId=null,topic,check,knowledge;
+ switch(a.choiceId){
+ case 'sira-ask-forest-v1':
+  if(guarded){reply='No te debo mis relatos. Tengo mejores cosas que hacer que hablar con quien me amenaza.';break}
+  reply='Los habitantes cuentan que un incendio arrasó parte del bosque. No estuve allí. La causa, por mucho que hablen, no la conozco.';
+  topic='forest';knowledge={factId:siraTestimony.factId,certainty:'testimony',detail:'incendio-causa-desconocida'};break;
+ case 'sira-clarify-source-v1':{
+  const p=checkAbility(hero.abilities[skills[choice.skill]],hero.level,hero.skills.includes(choice.skill),choice.dc,()=>siraDialogueDie(expected));
+  check={skill:choice.skill,natural:p.values[0],bonus:p.bonus,total:p.total,dc:p.dc,success:p.success};
+  if(p.success){
+   reply='Bien, al menos preguntas antes de sacar conclusiones. Oí que los supervivientes reconstruyeron caminos y huertas. Eso no prueba quién provocó el fuego. Busca testimonios, no culpables inventados.';
+   knowledge={factId:siraTestimony.factId,certainty:'testimony',detail:'reconstruccion-referida'};
+  }else reply='No pienso rellenar lagunas para que tengas una historia redonda. Pregunta a otros cuando puedas; yo no sé más con certeza.';
+  break;
+ }
+ case 'sira-accept-uncertainty-v1':reply='Eso es más sensato. Una sospecha no es una sentencia. Hasta aquí llega lo que puedo contarte.';break;
+ case 'sira-ask-terms-v1':
+  if(guarded){reply='Ya conozco tus exigencias. No las voy a negociar.';break}
+  topic='terms';reply='Trabajo como escolta, no como propiedad de nadie. Una palabra dada vale; una cadena al cuello, no. Puedo rechazar cualquier trato.';break;
+ case 'sira-respect-terms-v1':reply='Entonces nos entendemos. No me debes nada, ni yo te debo obediencia.';break;
+ case 'sira-threaten-v1':reply='No. Ni un cobarde con espada tiene derecho a comprar mi voluntad. De ahora en adelante, no cuentes con mi ayuda ni con un duelo amistoso.';outcome='threat';break;
+ case 'sira-apologize-v1':reply='He oído tu disculpa. No borra lo que pasó. Déjame espacio; si de verdad retiras tu exigencia, vuelve otro día.';outcome='apology';break;
+ case 'sira-reconcile-v1':
+  proofId=history.find(x=>x.choiceId==='sira-apologize-v1').recordId;
+  reply='Acepto que retires la exigencia. No es perdón ni lealtad; sólo significa que no tenemos por qué seguir enfrentados.';outcome='restitution';break;
+ default:fail('intención desconocida');
+ }
+ return {choiceId:choice.choiceId,label:choice.label,reply,outcome,proofId,...(topic?{topic}:{}),...(check?{check}:{}),...(knowledge?{knowledge}:{})};
+}
+function priorContinuity(s,events){return restoreContinuity({...createContinuity(s.heroId),revision:events.length,events})}
+function siraDuelRefused(history,relation){
+ // Only the new explicit encounter with Sira can change availability of the
+ // previously versioned duel; old journals do not acquire a new rule retroactively.
+ return history.some(x=>x.npcId===sira&&x.choiceId==='sira-threaten-v1')&&visitorSocialBoundary(relation);
+}
 function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false,riskStarted=false,merchantStarted=false){
  if(a&&isAdventureAction(a.kind))return adventureMinutes(a);
  const marketAllowed=localMarkets.has(placeId)||(villageActive&&placeId===villa);
@@ -141,7 +223,7 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
  if(a.kind==='resolved-dialogue'){
   if(!exact(a,['kind','npcId'])||!present(placeId,tick).some(n=>n.id===a.npcId))fail('interlocutor no disponible');
  }else if(a.kind==='dialogue-choice'){
-  if(!exact(a,['kind','npcId','choiceId'])||a.npcId!==maela||placeId!==vado||!maelaChoices.some(x=>x.choiceId===a.choiceId)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('elección de diálogo no disponible');
+  if(!exact(a,['kind','npcId','choiceId'])||!((a.npcId===maela&&placeId===vado&&maelaChoices.some(x=>x.choiceId===a.choiceId))||(a.npcId===sira&&placeId===villa&&siraChoices.some(x=>x.choiceId===a.choiceId)))||!present(placeId,tick).some(n=>n.id===a.npcId))fail('elección de diálogo no disponible');
  }else if(a.kind==='resolved-social'){
   if(!exact(a,['kind','npcId','outcome'])||!socialKinds.has(a.outcome)||!present(placeId,tick).some(n=>n.id===a.npcId))fail('consecuencia social no autorizada');
  }else if(a.kind==='market-access'){
@@ -171,6 +253,7 @@ function replayFacts(s,expected){
   tick+=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
   if(tick>MAX)fail('límite de simulación');
   if(isAdventureAction(a.kind)){
+   if(['sira-duel-start-v1','sira-duel-decline-v1'].includes(a.kind)&&siraDuelRefused(dialogue,relationshipView(priorContinuity(s,events),sira,s.heroId)))fail('Sira rechaza el duelo por la amenaza pendiente');
    advanceAdventure(adventure,a,expected,s.locationId,placeId,tick,MAX-departure);
   }else if(a.kind==='travel'||a.kind==='travel-funded'){
    const route=routeFrom(placeId),funded=a.kind==='travel-funded';
@@ -199,10 +282,11 @@ function replayFacts(s,expected){
    const seq=events.length+1;
    events.push({id:'gameplay:social:'+(i+1),seq,tick,observerId:a.npcId,subjectId:s.heroId,kind:a.outcome,evidenceId:'verified:gameplay-action:'+(i+1)});
   }else if(a.kind==='dialogue-choice'){
-   const prior=restoreContinuity({...createContinuity(s.heroId),revision:events.length,events});
-   const result=resolveDialogue(a,dialogue,relationshipView(prior,a.npcId,s.heroId),purchases,tick-15);
+   const prior=priorContinuity(s,events),history=dialogue.filter(x=>x.npcId===a.npcId),relation=relationshipView(prior,a.npcId,s.heroId);
+   const result=a.npcId===maela?resolveDialogue(a,history,relation,purchases,tick-15):resolveSiraDialogue(a,history,relation,adventure.hero,tick-15,expected);
    const recordId='verified:gameplay-action:'+(i+1);
-   dialogue.push({npcId:a.npcId,tick,choiceId:result.choiceId,label:result.label,reply:result.reply,recordId});
+   const {outcome,proofId,...exchange}=result;
+   dialogue.push({npcId:a.npcId,tick,...exchange,recordId});
    if(result.outcome)events.push({id:'gameplay:social:'+(i+1),seq:events.length+1,tick,observerId:a.npcId,subjectId:s.heroId,kind:result.outcome,evidenceId:result.proofId?'verified:gameplay-social:'+(i+1)+':source:'+result.proofId.split(':').at(-1):recordId});
   }else if(a.kind==='market-buy'){
    purchases.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{marketId:(placeId===villa?villageMarket:localMarkets.get(placeId)).id,heroId:s.heroId,placeId,commodityId:a.commodityId,quantity:a.quantity,maxUnitCopper:a.maxUnitCopper}});
@@ -324,19 +408,33 @@ export function gameplaySessionView(s,expected){
   remainingMinutes:MAX-tick});
 }
 export function gameplayAdventureView(s,expected){
- const f=replayFacts(s,expected);return freeze(adventureView(f.adventure,s.locationId,f.placeId,MAX-f.tick,f.tick));
+ const f=replayFacts(s,expected),v=adventureView(f.adventure,s.locationId,f.placeId,MAX-f.tick,f.tick);
+ if(v.duel?.status==='pending'&&siraDuelRefused(f.dialogue,relationshipView(f.continuity,sira,s.heroId))){
+  v.duel={...v.duel,refused:true,description:'Sira se niega a combatir amistosamente mientras la amenaza siga pendiente.'};
+  v.options=v.options.filter(o=>!['sira-duel-start-v1','sira-duel-decline-v1'].includes(o.kind));
+ }
+ return freeze(v);
 }
 // Player projection contains only heard exchanges and available intentions, not private context.
 export function gameplayDialogueView(s,expected){
- const facts=replayFacts(s,expected),available=facts.placeId===vado&&MAX-facts.tick>=15&&present(facts.placeId,facts.tick).some(n=>n.id===maela);
- const options=available?dialogueChoices(facts.dialogue,relationshipView(facts.continuity,maela,s.heroId),facts.purchases,facts.tick).map(x=>({kind:'dialogue-choice',npcId:maela,...x,minutes:15})):[];
- // Only the player's own documented commitments and spoken exchanges leave the engine.
- const used=new Set(facts.dialogue.map(x=>x.choiceId)),pledge=facts.dialogue.find(x=>x.choiceId==='pledge-receipt');
- const retraction=facts.dialogue.find(x=>x.choiceId==='file-retraction');
+ const facts=replayFacts(s,expected),options=[],history=facts.dialogue;
+ const localHistory=id=>history.filter(x=>x.npcId===id);
+ const maelaHistory=localHistory(maela),siraHistory=localHistory(sira);
+ if(MAX-facts.tick>=15&&!exclusiveAdventure(facts.adventure)){
+  for(const n of present(facts.placeId,facts.tick)){
+   const relation=relationshipView(facts.continuity,n.id,s.heroId);
+   const choices=n.id===maela&&facts.placeId===vado?dialogueChoices(maelaHistory,relation,facts.purchases,facts.tick):n.id===sira&&facts.placeId===villa?siraDialogueChoices(siraHistory,relation,facts.adventure.hero,facts.tick):[];
+   options.push(...choices.map(x=>({kind:'dialogue-choice',npcId:n.id,npcName:n.name,...x,minutes:15})));
+  }
+ }
+ // Commitments are per NPC; no cross-actor evidence or access to secrets.
+ const used=new Set(maelaHistory.map(x=>x.choiceId)),pledge=maelaHistory.find(x=>x.choiceId==='pledge-receipt');
+ const retraction=maelaHistory.find(x=>x.choiceId==='file-retraction'),apology=siraHistory.find(x=>x.choiceId==='sira-apologize-v1');
  const commitments=[];
- if(pledge)commitments.push({kind:'receipt',status:used.has('submit-receipt')?'fulfilled':promisedReceipt(facts.dialogue,facts.purchases,facts.tick)?'ready':'awaiting-purchase'});
+ if(pledge)commitments.push({kind:'receipt',status:used.has('submit-receipt')?'fulfilled':promisedReceipt(maelaHistory,facts.purchases,facts.tick)?'ready':'awaiting-purchase'});
  if(retraction)commitments.push({kind:'retraction',status:used.has('review-retraction')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(retraction.tick/DAY)?'ready':'awaiting-review'});
- return freeze({options,history:facts.dialogue.map(({recordId,...x})=>x),commitments});
+ if(apology)commitments.push({kind:'sira-reconciliation',status:siraHistory.some(x=>x.choiceId==='sira-reconcile-v1')?'reviewed':Math.floor(facts.tick/DAY)>Math.floor(apology.tick/DAY)?'ready':'awaiting-review'});
+ return freeze({options,history:history.map(({recordId,topic,...x})=>({...x,npcName:cast.get(x.npcId).name})),commitments});
 }
 export function gameplayTravelView(s,expected){
  const facts=replayFacts(s,expected),route=s.locationId===vado?routeFrom(facts.placeId):null;

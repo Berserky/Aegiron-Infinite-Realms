@@ -2062,8 +2062,8 @@ test('W08.5.19b duel: victory, actual defeat, one-time recovery, surrender and t
  const c=duelFixture(0);c.step(duelStart);c.step(duelForce);const hp=c.state.hero.hp,other=c.state.duel.opponentHp;c.step(duelYield);assert.equal(c.state.duel.status,'yielded');assert.equal(c.state.hero.hp,hp);assert.equal(c.state.duel.opponentHp,other);
  const d=duelFixture(6);d.step(duelStart);while(d.state.duel.status==='active')d.step(duelForce);assert.equal(d.state.duel.status,'draw');assert.equal(d.state.duel.round,6);assert.ok(d.state.hero.hp>0&&d.state.duel.opponentHp>0);
 });
-async function reachSira(n){
- const a=await alborStart(n);await a.step(alborHero);
+async function reachSira(n,hero=alborHero){
+ const a=await alborStart(n);await a.step(hero);
  assert.equal((await a.step({kind:duelStart})).status,'rejected');
  for(const commodityId of ['grain','water']){const v=await a.view(),q=v.options.find(o=>o.kind==='market-buy'&&o.commodityId===commodityId);
  assert.equal((await a.step({kind:'market-buy',commodityId,quantity:v.travel.routes[0].requiredSupplies[commodityId],maxUnitCopper:q.unitCopper})).status,'committed');}
@@ -2101,4 +2101,98 @@ test('W08.5.19b duel: defeat is an exclusive journal state, recovery is finite a
  assert.equal((await a.step({kind:duelRecover})).status,'committed');
  const after=await a.view();assert.equal(after.scene.tick,v.scene.tick+60);assert.equal(after.adventure.hero.hp,1);assert.equal(after.adventure.duel.status,'defeated');assert.equal(after.adventure.exclusive,false);assert.deepEqual(after.wallet,v.wallet);
  assert.equal((await a.step({kind:duelRecover})).status,'rejected');assert.equal((await a.step({kind:duelStart})).status,'rejected');
+});
+
+// W08.5.19c: multiactor journal, local testimony, class and consent.
+const siraIntent=choiceId=>({kind:'dialogue-choice',npcId:'npc:sira',choiceId});
+const siraTopic=id=>'sira-'+id+'-v1';
+const siraStep=(a,id)=>a.step(siraIntent(siraTopic(id)));
+async function siraContext(a){const r=await inspectGameplaySession(await a.storage.read(),a.identity);assert.equal(r.status,'ready');return gameplaySocialContext(r.session,a.identity,'npc:sira')}
+test('W08.5.19c dialogue: scope, testable skills, refusal of omniscience and independent interlocutor memory',async()=>{
+ const a=await reachSira(0),v=await a.view(),raw=await a.storage.read();
+ assert.deepEqual(v.options.filter(x=>x.kind==='dialogue-choice').map(x=>[x.npcId,x.choiceId]),[['npc:sira',siraTopic('ask-forest')],['npc:sira',siraTopic('ask-terms')]]);
+ for(const action of [siraIntent(siraTopic('clarify-source')),maelaIntent('ask-proof'),{...siraIntent(siraTopic('ask-forest')),npcId:'npc:elian'},{...siraIntent(siraTopic('ask-forest')),natural:20}])assert.equal((await a.step(action)).status,'rejected');
+ assert.equal(await a.storage.read(),raw);
+ assert.equal((await siraStep(a,'ask-forest')).status,'committed');
+ assert.equal((await siraStep(a,'clarify-source')).status,'committed');
+ let after=await a.view();assert.equal(after.dialogue[0].npcName,'Sira Neral');assert.equal(after.dialogue[0].knowledge.certainty,'testimony');
+ assert.deepEqual(after.dialogue[1].check,{skill:'Persuasión',natural:3,bonus:0,total:3,dc:12,success:false});
+ assert.equal(after.dialogue[1].knowledge,undefined);
+ assert.equal((await siraStep(a,'clarify-source')).status,'rejected');
+ assert.equal((await siraStep(a,'accept-uncertainty')).status,'committed');
+ assert.equal((await siraContext(a)).relationship.trust,0);
+ assert.equal((await siraStep(a,'ask-terms')).status,'committed');
+ assert.equal((await siraStep(a,'respect-terms')).status,'committed');
+ assert.equal((await siraStep(a,'threaten')).status,'rejected');
+ after=await a.view();assert.deepEqual(after.wallet,v.wallet);assert.equal(after.market,null);
+ assert.ok(!JSON.stringify(after).includes('carta de recomendación'));assert.ok(!JSON.stringify(after).includes('"trust"'));
+ assert.equal((await a.step(travelIntent(duelOrigin))).status,'committed');
+ while((await a.view()).scene.minuteOfDay<720)assert.equal((await a.step({kind:'wait-hour'})).status,'committed');
+ assert.equal((await a.step(maelaIntent('ask-records'))).status,'committed');
+ after=await a.view();assert.equal(after.dialogue.at(-1).npcName,'Maela Vard');assert.match(after.dialogue.at(-1).reply,/466/);
+ assert.equal(after.dialogue.filter(x=>x.npcId==='npc:sira').length,5);
+ const loaded=await inspectGameplaySession(await a.storage.read(),a.identity);
+ assert.deepEqual(gameplaySocialContext(loaded.session,a.identity,'npc:maela').dialogueMemory.map(x=>x.choiceId),['ask-records']);
+ assert.equal((await a.step(siraIntent(siraTopic('ask-terms')))).status,'rejected');
+});
+test('W08.5.19c dialogue: skill-trained hero, deterministic successful testimony and concurrent persistence',async()=>{
+ const a=await reachSira(9,{...alborHero,className:'Bardo'});
+ await siraStep(a,'ask-forest');const v=await a.view(),cmd=controllerCommand(v,siraIntent(siraTopic('clarify-source'))),raw=await a.storage.read();
+ const bad={read:a.storage.read,compareAndSwap:async()=>{throw Error('disk')}};
+ assert.equal((await executeCanonicalScenario(bad,a.identity,cmd)).status,'write-failed');assert.equal(await a.storage.read(),raw);
+ const results=await Promise.all([executeCanonicalScenario(a.storage,a.identity,cmd),executeCanonicalScenario(a.storage,a.identity,cmd)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),['committed','conflict']);
+ const after=await a.view(),exchange=after.dialogue.at(-1);
+ assert.deepEqual(exchange.check,{skill:'Persuasión',natural:12,bonus:4,total:16,dc:12,success:true});
+ assert.deepEqual(exchange.knowledge,{factId:'fact:incendio-cenizas',certainty:'testimony',detail:'reconstruccion-referida'});
+ assert.equal((await siraContext(a)).relationship.trust,0);
+ const ex=await exportCanonicalCampaign(a.storage,a.identity),info=await canonicalArchiveInfo(ex.raw,a.identity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,a.identity,ex.raw,info.token)).status,'committed');assert.deepEqual(await candidateView(target,a.identity),after);
+ const slots=JSON.parse(await target.read());slots.primary='damaged';target.replace(JSON.stringify(slots));
+ const rec=await canonicalArchiveInfo(await target.read(),a.identity);
+ assert.equal((await recoverCanonicalCampaign(target,a.identity,rec.revision,rec.token)).status,'committed');
+ const old=await candidateView(target,a.identity);assert.equal(old.dialogue.length,1);
+ assert.equal((await executeCanonicalScenario(target,a.identity,controllerCommand(old,siraIntent(siraTopic('clarify-source'))))).status,'committed');
+ assert.deepEqual((await candidateView(target,a.identity)).dialogue,after.dialogue);
+});
+test('W08.5.19c dialogue: threat has tangible consequence, guarded refusal, delayed repair and no automatic friendship',async()=>{
+ const a=await reachSira(13);await siraStep(a,'ask-terms');
+ assert.equal((await siraStep(a,'threaten')).status,'committed');
+ let v=await a.view(),c=await siraContext(a),raw=await a.storage.read();
+ assert.equal(c.relationship.unresolvedHarm,1);assert.equal(c.relationship.trust,-15);assert.equal(v.adventure.duel.refused,true);
+ assert.ok(!v.options.some(o=>o.kind===duelStart));assert.equal((await a.step({kind:duelStart})).status,'rejected');
+ await assert.rejects(commitGameplaySession(a.storage,a.identity,{kind:duelStart},v.scene.revision),/Sira rechaza/);
+ assert.equal(await a.storage.read(),raw);
+ assert.equal((await siraStep(a,'ask-forest')).status,'committed');assert.match((await a.view()).dialogue.at(-1).reply,/No te debo/);
+ assert.equal((await siraStep(a,'clarify-source')).status,'rejected');
+ assert.equal((await siraStep(a,'apologize')).status,'committed');
+ assert.equal((await siraContext(a)).relationship.unresolvedHarm,1);
+ assert.equal((await siraStep(a,'reconcile')).status,'rejected');assert.equal((await a.view()).commitments.at(-1).status,'awaiting-review');
+ for(let i=0;i<3;i++)assert.equal((await a.step({kind:'rest-time'})).status,'committed');
+ v=await a.view();assert.equal(v.commitments.at(-1).status,'ready');
+ assert.equal((await siraStep(a,'reconcile')).status,'committed');
+ v=await a.view();c=await siraContext(a);
+ assert.equal(c.relationship.unresolvedHarm,0);assert.equal(c.relationship.trust,-2);assert.notEqual(c.relationship.stance,'friendly');assert.equal(v.commitments.at(-1).status,'reviewed');
+ assert.equal(v.adventure.duel.refused,undefined);assert.ok(v.options.some(o=>o.kind===duelStart));
+ assert.equal((await siraStep(a,'reconcile')).status,'rejected');assert.equal((await siraStep(a,'threaten')).status,'rejected');
+ // Her own social events stay private to her, even after a completed day.
+ const loaded=await inspectGameplaySession(await a.storage.read(),a.identity),w=unifiedWorldView(gameplayConfirmedWorld(loaded.session,a.identity));
+ assert.equal(w.living.heroRelationships.find(x=>x.observerId==='npc:maela').trust,0);
+ assert.ok(w.chronicle.filter(x=>x.category==='social').every(x=>x.knownBy.length===1&&x.knownBy[0]==='npc:sira'));
+});
+test('W08.5.19c dialogue: optional hero-independent alternatives, exact opening, no Elian while interior planned',async()=>{
+ const storage=usStorage(),id={campaignId:'campaign:sira-preview',heroId:'hero:test'};
+ assert.equal((await startGameplaySession(storage,id,'place:valdoria-villa')).status,'committed');
+ const view=async()=>{const r=await gameplayControllerView(storage,id);assert.equal(r.status,'ready');return r.view};
+ const step=async a=>executeGameplayCommand(storage,id,controllerCommand(await view(),a));
+ for(const kind of ['rest-time','wait-hour','wait-hour'])assert.equal((await step({kind})).status,'committed');
+ let v=await view();assert.equal(v.scene.minuteOfDay,600);
+ assert.ok(!v.options.some(x=>x.npcId==='npc:elian'));
+ assert.equal((await step(siraIntent(siraTopic('ask-forest')))).status,'committed');
+ assert.ok(!(await view()).options.some(x=>x.choiceId===siraTopic('clarify-source')));
+ assert.equal((await step(siraIntent(siraTopic('accept-uncertainty')))).status,'committed');
+ for(let i=0;i<4;i++)assert.equal((await step({kind:'wait-hour'})).status,'committed');
+ v=await view();assert.ok(!v.options.some(x=>x.kind==='dialogue-choice'));
+ const before=await storage.read();await assert.rejects(commitGameplaySession(storage,id,siraIntent(siraTopic('ask-terms')),v.scene.revision),/no disponible/);
+ assert.equal(await storage.read(),before);assert.equal(v.dialogue.length,2);
 });
