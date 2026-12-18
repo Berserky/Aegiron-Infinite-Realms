@@ -40,7 +40,8 @@ export function buildChronicle(s,economy,institutions,consequences){
    if(!sh)fail('carga sin historial');
    const destination=economy.markets.economy.accounts.find(a=>a.id===sh.toId);
    const origin=economy.markets.economy.accounts.find(a=>a.id===sh.fromId);
-   add(record('freight:'+x.evidenceId,d.tick,'freight',x.kind,x.kind==='dispatch'?origin.regionId:x.kind==='arrive'?destination.regionId:null,[],[],[],{shipmentId:sh.shipmentId,commodityId:sh.commodityId,action:clone(x.payload),evidenceId:x.evidenceId}));
+   const cause=x.riskReason?['freight:auto-villa-proof:'+sh.departedAt+':dispatch:'+sh.shipmentId]:[];
+   add(record('freight:'+x.evidenceId,d.tick,'freight',x.kind,x.kind==='dispatch'||x.riskReason?origin.regionId:x.kind==='arrive'?destination.regionId:null,[],[],cause,{shipmentId:sh.shipmentId,commodityId:sh.commodityId,action:clone(x.payload),evidenceId:x.evidenceId,...(x.riskReason?{riskReason:x.riskReason}:{})}));
   }
   for(const x of d.economy.purchases??[]){
    const receipt=economy.markets.receipts.find(y=>y.evidenceId===x.evidenceId);

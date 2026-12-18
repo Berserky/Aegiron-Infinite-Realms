@@ -1780,3 +1780,82 @@ test('W08.5 village supply: protects source reserves and leaves previously recor
  assert.deepEqual(a.totalStock,old.economy.markets.economy.totalStock);
  assert.equal(a.totalCopper,old.economy.markets.economy.totalCopper);
 });
+
+// W08.5 increment 17 — risks are deterministic, versioned, and settled by the existing W07 freight ledger.
+function riskWorld(campaignId,enable=true){
+ const day=villageSupplyDay();day.economy.villageSupplyStart=true;
+ if(enable)day.economy.villageRiskStart=true;
+ return uwStep(createUnifiedWorld(campaignId,'hero:berserky'),[day]);
+}
+function riskAdvance(s,until){
+ while(s.revision<until)s=uwStep(s,[emptyWorldDay((s.revision+1)*1440)]);
+ return s;
+}
+const riskCargo=v=>v.economy.markets.economy.shipments[0];
+const riskNotices=v=>v.chronicle.filter(x=>x.category==='freight'&&x.details.riskReason);
+test('W08.5 route risks: seeded delay changes ETA, never credits early, and has one causal event',()=>{
+ const first=riskWorld('campaign:risk-0'),original=riskCargo(unifiedWorldView(first));
+ const halfway=riskAdvance(first,3),v=unifiedWorldView(halfway),cargo=riskCargo(v),records=riskNotices(v);
+ assert.equal(cargo.eta,original.eta+1440);assert.equal(cargo.remaining,original.quantity);
+ assert.equal(records.length,1);assert.equal(records[0].kind,'delay');assert.equal(records[0].details.riskReason,'flooded-road');
+ assert.equal(records[0].tick,4320);assert.equal(records[0].causes.length,1);
+ assert.equal(v.chronicle.find(x=>x.id===records[0].causes[0]).kind,'dispatch');
+ assert.deepEqual(v.economy.markets.economy.totalStock,unifiedWorldView(riskAdvance(riskWorld('campaign:risk-0',false),3)).economy.markets.economy.totalStock);
+ const before=riskAdvance(halfway,Math.ceil(original.eta/1440));assert.equal(riskCargo(unifiedWorldView(before)).status,'in-transit');
+ const end=riskAdvance(before,Math.ceil(cargo.eta/1440)),p=unifiedWorldView(end);
+ assert.equal(riskCargo(p).status,'delivered');assert.equal(riskNotices(p).filter(x=>x.details.shipmentId===cargo.shipmentId).length,1);
+ assert.deepEqual(unifiedWorldView(restoreUnifiedWorld(JSON.parse(JSON.stringify(end)))),p);
+});
+test('W08.5 route risks: packaging failure destroys only recorded units, preserves currency and delivers the rest',()=>{
+ const risk=riskAdvance(riskWorld('campaign:risk-10'),3),v=unifiedWorldView(risk),legacy=unifiedWorldView(riskAdvance(riskWorld('campaign:risk-10',false),3));
+ const sh=riskCargo(v),before=riskCargo(legacy),events=riskNotices(v);
+ assert.equal(sh.lost,1);assert.equal(sh.remaining,before.remaining-1);assert.equal(sh.eta,before.eta);
+ assert.equal(events.length,1);assert.equal(events[0].kind,'loss');assert.equal(events[0].details.riskReason,'damaged-packaging');
+ assert.equal(v.economy.markets.economy.totalStock.grain,legacy.economy.markets.economy.totalStock.grain-1);
+ assert.equal(v.economy.markets.economy.totalCopper,legacy.economy.markets.economy.totalCopper);
+ assert.equal(v.economy.markets.economy.stockInTransit.grain,before.quantity-1);
+ const end=unifiedWorldView(riskAdvance(risk,6));
+ assert.equal(riskCargo(end).status,'delivered');assert.equal(riskCargo(end).lost,1);
+ assert.equal(end.economy.markets.economy.accounts.find(x=>x.id==='market:val-villa').stock.grain,11);
+ assert.equal(riskNotices(end).filter(x=>x.details.shipmentId===sh.shipmentId).length,1);
+});
+test('W08.5 route risks: safe voyage, old in-transit cargo, exact activation, no retrospective change',()=>{
+ const safe=unifiedWorldView(riskAdvance(riskWorld('campaign:risk-2'),6));assert.equal(riskCargo(safe).status,'delivered');assert.equal(riskNotices(safe).length,0);
+ const legacy=riskWorld('campaign:risk-0',false),second=emptyWorldDay(2880);second.economy.villageRiskStart=true;
+ const upgrade=uwStep(legacy,[second]),end=unifiedWorldView(riskAdvance(upgrade,6)),old=unifiedWorldView(riskAdvance(legacy,6));
+ assert.deepEqual(riskCargo(end),riskCargo(old));assert.equal(riskNotices(end).length,0);
+ assert.throws(()=>uwStep(upgrade,[{...emptyWorldDay(4320),economy:{...emptyEconomicDay(4320),villageRiskStart:true}}]),/activación de riesgos/);
+ assert.throws(()=>uwStep(uwStart(),[{...emptyWorldDay(1440),economy:{...emptyEconomicDay(1440),villageRiskStart:true}}]),/activación de riesgos/);
+ const bad=villageSupplyDay();bad.economy.villageSupplyStart=true;bad.economy.villageRiskStart='true';assert.throws(()=>uwStep(uwStart(),[bad]),/activación de riesgos/);
+});
+test('W08.5 route risks: local controller activation, immutable archive and player-facing lost stock',async()=>{
+ const identity={campaignId:'campaign:risk-7',heroId:'hero:berserky'},storage=usStorage();
+ assert.equal((await startCanonicalScenario(storage,identity,canonicalScenario.id)).status,'committed');
+ const view=()=>candidateView(storage,identity);
+ const step=async a=>executeCanonicalScenario(storage,identity,controllerCommand(await view(),a));
+ const action={kind:'market-risk'};
+ assert.equal((await step(action)).status,'rejected');
+ const start=await view();
+ for(const commodityId of ['grain','water']){
+  const v=await view(),q=v.options.find(x=>x.kind==='market-buy'&&x.commodityId===commodityId);
+  assert.equal((await step({kind:'market-buy',commodityId,quantity:start.travel.routes[0].requiredSupplies[commodityId],maxUnitCopper:q.unitCopper})).status,'committed');
+ }
+ assert.equal((await step(travelIntent(travelVilla))).status,'committed');
+ assert.equal((await step({kind:'market-access'})).status,'committed');
+ assert.equal((await step(action)).status,'rejected');
+ assert.equal((await step({kind:'market-supply'})).status,'committed');
+ const unprotected=await view();assert.equal(unprotected.market.resupply.risksEnabled,false);
+ assert.equal((await step({...action,reason:'damaged-packaging'})).status,'rejected');
+ assert.equal((await step(action)).status,'committed');
+ const active=await view();assert.equal(active.market.resupply.risksEnabled,true);assert.deepEqual(active.wallet,unprotected.wallet);
+ assert.equal((await step(action)).status,'rejected');
+ let rev=active.scene.revision;
+ for(let i=0;i<7;i++){const r=await commitGameplaySession(storage,identity,{kind:'rest-time'},rev++);assert.equal(r.status,'committed');}
+ const observed=await view(),cargo=observed.market.resupply.shipments[0];
+ assert.equal(cargo.lost,1);assert.equal(cargo.remaining,cargo.quantity-1);
+ assert.equal(cargo.incidents.length,1);assert.equal(cargo.incidents[0].reason,'damaged-packaging');
+ assert.deepEqual(observed.wallet,active.wallet);
+ const archive=await exportCanonicalCampaign(storage,identity),info=await canonicalArchiveInfo(archive.raw,identity),target=usStorage();
+ assert.equal((await importCanonicalCampaign(target,identity,archive.raw,info.token)).status,'committed');
+ assert.deepEqual((await candidateView(target,identity)).market,observed.market);
+});

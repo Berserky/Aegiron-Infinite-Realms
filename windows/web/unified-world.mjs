@@ -28,7 +28,7 @@ function compose(s){
   proofs.add(x);
  }
  for(const d of s.days){
-  if(!exact(d,['tick','npcHours','economy','institutions'])||d.tick!==tick+DAY||!Array.isArray(d.npcHours)||d.npcHours.length>24||!Array.isArray(d.institutions)||d.institutions.length>12||!d.economy||!exact(d.economy,['tick','productionFactors','freight',...['purchases','sales','provisions','marketArrivals','villageSupplyStart'].filter(k=>Object.hasOwn(d.economy,k))])||d.economy.tick!==d.tick||!Array.isArray(d.economy.freight))fail('día incompatible');
+  if(!exact(d,['tick','npcHours','economy','institutions'])||d.tick!==tick+DAY||!Array.isArray(d.npcHours)||d.npcHours.length>24||!Array.isArray(d.institutions)||d.institutions.length>12||!d.economy||!exact(d.economy,['tick','productionFactors','freight',...['purchases','sales','provisions','marketArrivals','villageSupplyStart','villageRiskStart'].filter(k=>Object.hasOwn(d.economy,k))])||d.economy.tick!==d.tick||!Array.isArray(d.economy.freight))fail('día incompatible');
   const overrides=new Map();
   for(const f of d.npcHours){
    if(!exact(f,['tick','signals','notices','social'])||!int(f.tick,tick+HOUR,d.tick)||f.tick%HOUR!==0||overrides.has(f.tick)||!Array.isArray(f.social))fail('hora incompatible');

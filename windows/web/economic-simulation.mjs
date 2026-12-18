@@ -30,11 +30,20 @@ const supplyRoute=planFreight('place:vado-albor',villageMarket.placeId,supplyOpt
 if(supplyRoute.legs.length!==1||supplyRoute.legs[0].connectionId!=='connection:val-villa-vado')fail('ruta de abastecimiento incompatible');
 const supplyPolicy=freeze([{commodityId:'grain',reserve:12},{commodityId:'water',reserve:6},{commodityId:'wood',reserve:8}]);
 const supplyThreshold=8,supplyTarget=12;
+// Versioned deterministic risk policy. No wall clock, editable RNG, or repeated rolls.
+// One assessment two game days after departure; this is not a weather simulation.
+function supplyIncident(campaignId,shipmentId){
+ let h=2166136261;
+ for(const c of 'villa-risk-v1|'+campaignId+'|'+shipmentId){h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;}
+ const roll=h%100;
+ return roll<20?'flooded-road':roll<30?'damaged-packaging':null;
+}
 export function emptyEconomicDay(tick){return {tick,productionFactors:[],freight:[]}}
-function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],villageSupplyEnabled:false,streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
+function initial(s){return {tick:s.startTick,markets:createDynamicMarkets(s.campaignId,s.startTick),days:[],villageSupplyEnabled:false,villageRiskStart:null,riskAssessed:new Set(),streaks:new Map(regionalEconomyProfiles.map(p=>[p.regionId,0]))}}
 function validateFrame(f,r){
- if(!exact(f,[...frameKeys,...['purchases','sales','provisions','marketArrivals','villageSupplyStart'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
+ if(!exact(f,[...frameKeys,...['purchases','sales','provisions','marketArrivals','villageSupplyStart','villageRiskStart'].filter(k=>Object.hasOwn(f,k))])||f.tick!==r.tick+DAY||!Array.isArray(f.productionFactors)||f.productionFactors.length>6||!Array.isArray(f.freight)||f.freight.length>8)fail('día incompatible');
  if(Object.hasOwn(f,'villageSupplyStart')&&(f.villageSupplyStart!==true||r.villageSupplyEnabled))fail('activación de abastecimiento inválida');
+ if(Object.hasOwn(f,'villageRiskStart')&&(f.villageRiskStart!==true||r.villageRiskStart!==null||(!r.villageSupplyEnabled&&f.villageSupplyStart!==true)))fail('activación de riesgos inválida');
  const seen=new Set();
  for(const x of f.productionFactors){
   if(!exact(x,['regionId','percent'])||!profiles.has(x.regionId)||seen.has(x.regionId)||!int(x.percent,0,100))fail('factor de producción inválido');
@@ -64,10 +73,19 @@ function supplyAtClose(r,tick,resource){
  const view=()=>dynamicMarketView(r.markets,tick).economy;
  let v=view(),destination=v.accounts.find(a=>a.id===villageMarket.id);
  if(!destination)fail('abastecimiento sin mercado de Villa');
- const record=(kind,payload)=>{
+ const record=(kind,payload,riskReason)=>{
   const evidenceId='auto-villa-proof:'+tick+':'+kind+':'+payload.shipmentId;
-  resource(kind,payload,evidenceId);rows.push({kind,payload,evidenceId});
+  resource(kind,payload,evidenceId);rows.push({kind,payload,evidenceId,...(riskReason?{riskReason}:{})});
  };
+ // Assess only shipments dispatched since the explicit policy activation, never legacy in-transit cargo.
+ for(const sh of v.shipments.filter(x=>x.shipmentId.startsWith(supplyPrefix)&&x.status==='in-transit')){
+  if(r.villageRiskStart===null||sh.departedAt<r.villageRiskStart||tick<sh.departedAt+2*DAY||r.riskAssessed.has(sh.shipmentId))continue;
+  r.riskAssessed.add(sh.shipmentId);
+  const reason=supplyIncident(r.markets.campaignId,sh.shipmentId);
+  if(reason==='flooded-road')record('delay',{shipmentId:sh.shipmentId,minutes:DAY},reason);
+  if(reason==='damaged-packaging')record('loss',{shipmentId:sh.shipmentId,quantity:Math.max(1,Math.floor(sh.remaining/4))},reason);
+ }
+ v=view();destination=v.accounts.find(a=>a.id===villageMarket.id);
  // Delivery only at the first closing boundary at or after the canonical ETA.
  for(const sh of v.shipments.filter(x=>x.shipmentId.startsWith(supplyPrefix)&&x.status==='in-transit')){
   if(sh.eta<=tick&&destination.stock[sh.commodityId]+sh.remaining<=economicStockLimit)
@@ -130,6 +148,7 @@ function apply(r,f){
   if(!dynamicMarketView(r.markets,tick).economy.accounts.some(a=>a.id===villageMarket.id))fail('abastecimiento sin mercado de Villa');
   r.villageSupplyEnabled=true;
  }
+ if(f.villageRiskStart===true)r.villageRiskStart=tick;
  const resupply=r.villageSupplyEnabled?supplyAtClose(r,tick,resource):[];
  r.tick=tick;r.days.push({tick,regions:report,...(resupply.length?{resupply}:{})});return r;
 }
@@ -156,5 +175,7 @@ export function economicOpenDayView(s,purchases,tick,sales=[],provisions=[],mark
  const r=replay(s);
  if(!int(tick,r.tick,r.tick+DAY-1))fail('reloj intradía inválido');
  applyPlayerTransactions(r,purchases,sales,tick,provisions,marketArrivals);
- return dynamicMarketView(r.markets,tick);
+ const view=dynamicMarketView(r.markets,tick);
+ if(r.villageRiskStart===null)return view;
+ return freeze({...view,routeIncidents:r.days.flatMap(day=>(day.resupply??[]).filter(x=>x.riskReason).map(x=>({tick:day.tick,kind:x.kind,reason:x.riskReason,...x.payload})))});
 }

@@ -78,12 +78,17 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await third.getByRole('button',{name:'Activar abastecimiento del puesto',exact:true}).click();
  await third.waitForFunction(()=>document.getElementById('revision').textContent==='5',{},{timeout:60000});
  assert.match(await third.locator('#market').innerText(),/Circuito activo/);
- await third.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();
+ await third.getByRole('button',{name:'Activar incidencias en los próximos envíos',exact:true}).click();
  await third.waitForFunction(()=>document.getElementById('revision').textContent==='6',{},{timeout:60000});
+ assert.match(await third.locator('#market').innerText(),/Incidencias activas/);
+ await third.getByRole('button',{name:'Dejar pasar ocho horas (sin curación)',exact:true}).click();
+ await third.waitForFunction(()=>document.getElementById('revision').textContent==='7',{},{timeout:60000});
  assert.match(await third.locator('#market').innerText(),/En tránsito/);
  await third.reload();await third.locator('#game').waitFor({state:'visible',timeout:60000});
  assert.match(await third.locator('#market').innerText(),/En tránsito/);
  assert.equal(await third.getByRole('button',{name:'Activar abastecimiento del puesto',exact:true}).count(),0);
+ assert.equal(await third.getByRole('button',{name:'Activar incidencias en los próximos envíos',exact:true}).count(),0);
+ assert.match(await third.locator('#market').innerText(),/Incidencias activas/);
  assert.ok(await third.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await third.close();
  assert.equal(await page.evaluate(()=>localStorage.getItem('qa-pilot')),'untouched');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('PASS canonical candidate UI: explicit start, buy, apply, reload, foreign hero, mobile/desktop layout');

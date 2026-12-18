@@ -46,10 +46,15 @@ function render(v){
   if(enable)panel.append(el('p','Activa este circuito experimental (15 minutos, sin cargo). El puesto pedirá existencias a Vado cuando haya excedentes, y las cargas tardarán varios días.'),button(enable.label,()=>act({kind:enable.kind},v)));
   else if(supply.enabled){
    panel.append(el('p','Circuito activo. Se evalúa al cierre de cada día, incluso si viajas a otro lugar.'));
+   const risk=v.options.find(o=>o.kind==='market-risk');
+   if(risk)panel.append(el('p','Puedes habilitar incidencias del camino para los nuevos despachos (15 minutos). Las cargas que ya salieron conservan sus reglas anteriores.'),button(risk.label,()=>act({kind:risk.kind},v)));
+   if(supply.risksEnabled)panel.append(el('p','Incidencias activas: los nuevos envíos pueden sufrir demoras o pérdidas.'));
    if(!supply.shipments.length)panel.append(el('p','Sin cargas despachadas; pendiente de cierre diario y excedentes.'));
    for(const sh of supply.shipments){
     const name=names.get(sh.commodityId)||sh.commodityId;
-    panel.append(el('p',name+' · '+sh.quantity+' unidades · '+(sh.status==='delivered'?'Recibido, día '+(Math.floor(sh.closedAt/1440)+1):sh.status==='lost'?'Carga perdida':'En tránsito · llegada desde día '+(Math.floor(sh.eta/1440)+1)+', al cierre diario')));
+    const amount=sh.status==='delivered'?sh.quantity-sh.lost:sh.status==='lost'?0:sh.remaining;
+    panel.append(el('p',name+' · '+amount+' de '+sh.quantity+' unidades · '+(sh.status==='delivered'?'Recibido, día '+(Math.floor(sh.closedAt/1440)+1):sh.status==='lost'?'Carga perdida':'En tránsito · llegada desde día '+(Math.floor(sh.eta/1440)+1)+', al cierre diario')));
+    for(const i of sh.incidents)panel.append(el('p',i.reason==='flooded-road'?'Camino anegado: demora de '+i.minutes/60+' horas.':'Embalaje dañado: '+i.quantity+' unidades perdidas.'));
    }
   }
   $('market').prepend(panel);
