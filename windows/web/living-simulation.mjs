@@ -12,7 +12,7 @@ const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Obj
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const int=(v,a,b)=>Number.isSafeInteger(v)&&v>=a&&v<=b;
 const clone=o=>JSON.parse(JSON.stringify(o));
-const HOUR=60,DAY=1440,MAX=720;
+const HOUR=60,DAY=1440,MAX=32*24;
 const npcs=castCanon.characters;
 const byId=new Map(npcs.map(n=>[n.id,n]));
 const byOpportunity=new Map(socialOpportunities.map(p=>[p.id,p]));

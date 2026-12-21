@@ -1587,7 +1587,7 @@ test('W08.5 travel: arrival derives from the journal, closes elapsed days and pr
  const returned=await candidateView(s);assert.equal(returned.scene.location.id,localMarketPlace);assert.equal(returned.wallet.copper,before.wallet.copper);
  assert.equal(returned.wallet.stock.grain,0);assert.equal(returned.wallet.stock.water,0);
  assert.equal(returned.travel.history.length,2);assert.equal(returned.institutions.find(x=>x.id===archiveFaction).membershipStatus,'applicant');
- assert.equal(returned.travel.routes[0].reason,'time-limit');assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'rejected');
+ assert.equal(returned.travel.routes[0].reason,'supplies');assert.equal((await dialogueStep(s,travelIntent(travelVilla))).status,'rejected');
 });
 test('W08.5 travel: exported journal replays arrival and explicit recovery restores departure location',async()=>{
  const s=await candidateStorage();await provisionTravel(s);const before=await candidateView(s);
