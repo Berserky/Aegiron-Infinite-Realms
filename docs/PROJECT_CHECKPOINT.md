@@ -23,7 +23,7 @@ RPG original de fantasía oscura, mundo persistente, aventuras, NPC autónomos, 
 - Deuda: W06 diálogo del tramo completo, W07 ruta bosque-puente-fortaleza, descubrimientos/secretos, misión cerrable; W08 hostiles en hábitat, equipo/magia, descanso, XP/recompensas irrepetibles, balance. QA física y aceptación pendientes.
 
 ## Incremento en curso
-**W08.5.19g — primera inspección del Bosque de las Cenizas.** Estado de entrada: W08.5.19f en commit `3e9ceb3f1c83bc49c75659dc4482d566eb85c09c`, CI #258 SUCCESS (520/520, smoke browser y APK verificados). Auditoría de canon confirma una sola ubicación planned, sin sublugares ni secretos ratificados. Se está integrando una inspección única de señales del Lobo de ceniza y Ciervo de bruma, cuyos encuentros siguen planned; persiste evidencia sin convertir señales en avistamientos y reserva recursos/tiempo de regreso. Gate de CI pendiente.
+**W08.5.19g — primera inspección del Bosque de las Cenizas.** Commit de desarrollo `999f4a7d76475b0c24ad2cb497573675c01c99df`; CI #259 falló 520/521. La inspección incluía por error el eco espectral planeado, cuyo canon exige un ancla local aún no ratificada. Se limita a señales de fauna (lobo y ciervo); la corrección evita activar el eco o inventar su ancla. QA de la corrección pendiente de CI.
 
 **Siguiente incremento previsto:** W08.5.19h — auditar el tramo Bosque–Puente de la Guardia–Fortaleza del Cuervo para identificar destinos, hechos, descubrimientos y misiones ratificados antes de construir mapa local o revelar secretos. W06/W07/W08 siguen abiertos; después W09–W18 en orden.
 

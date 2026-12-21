@@ -41,7 +41,7 @@ function present(placeId,tick){
 const maela='npc:maela',vado='place:vado-albor';
 // One explicit, bidirectional candidate road. The editorial atlas remains immutable.
 const villa='place:valdoria-villa',forest='place:bosque-cenizas',road=connections.find(x=>x.id==='connection:val-villa-vado'),forestTrail=connections.find(x=>x.id==='connection:val-villa-bosque');
-const forestSigns=bestiary.filter(x=>x.habitatIds.includes(forest)&&x.encounterStatus==='planned'&&x.signs);
+const forestSigns=bestiary.filter(x=>x.habitatIds.includes(forest)&&x.kind==='fauna'&&x.encounterStatus==='planned'&&x.signs);
 if(!['creature:lobo-ceniza','creature:ciervo-bruma'].every(id=>forestSigns.some(x=>x.id===id)))fail('señales ecológicas canónicas incompletas');
 if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies'||!forestTrail||forestTrail.fromId!==villa||forestTrail.toId!==forest||forestTrail.kind!=='trail'||forestTrail.mode!=='foot'||!forestTrail.bidirectional||forestTrail.closedSeasons.length||forestTrail.requirements.length!==1||forestTrail.requirements[0]!=='supplies')fail('ruta canónica incompatible');
 function routeEdgesFrom(placeId){if(placeId===vado)return [{connection:road,toId:villa}];if(placeId===villa)return [{connection:road,toId:vado},{connection:forestTrail,toId:forest}];if(placeId===forest)return [{connection:forestTrail,toId:villa}];return [];}
