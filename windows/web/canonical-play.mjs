@@ -136,6 +136,21 @@ function render(v){
  }
  const travel=$('travel-options');travel.replaceChildren();
  for(const r of v.travel.routes){const row=el('div');row.className='entry';row.append(el('h3',r.destination),el('p',r.distanceKm+' km · '+r.minutes/60+' horas a pie · Provisiones: '+r.supplies.grain+' sacos de grano y '+r.supplies.water+' barriles de agua (consumo real al partir, sin peaje).'+(r.returnReserve.grain?' Lleva además '+r.returnReserve.grain+' sacos y '+r.returnReserve.water+' barriles para regresar; no dependas de las existencias del destino.':'')));if(r.available){const b=button('Viajar a '+r.destination,()=>act({kind:'travel',connectionId:r.connectionId,toId:r.toId},v));b.dataset.destination=r.toId;row.append(b)}else row.append(el('p',r.reason==='time-limit'?'No hay tiempo suficiente para este viaje y, si corresponde, el regreso.':'Provisiones insuficientes.'));travel.append(row)}
+ const survey=v.travel.forestSurvey;
+ if(survey){
+  const panel=el('div');panel.className='entry';panel.id='forest-survey';
+  panel.append(el('h3','Bosque de las Cenizas · inspección de señales'));
+  panel.append(el('p',survey.available?'Puedes dedicar una hora a observar rastros sin acercarte a la fauna. La inspección no inicia encuentros.':survey.reason==='time-limit'?'No queda tiempo suficiente para inspeccionar y mantener el regreso.':survey.reason==='supplies'?'Faltan provisiones reservadas para volver a Vado.':'La inspección ya quedó registrada en esta campaña.'));
+  const option=v.options.find(x=>x.kind==='forest-survey-v1');
+  if(option){const b=button(option.label,()=>act({kind:option.kind},v));b.dataset.discovery=survey.discoveryId;panel.append(b)}
+  travel.prepend(panel);
+ }
+ for(const d of v.travel.discoveries??[]){
+  const panel=el('div');panel.className='entry';panel.dataset.discovery=d.id;
+  panel.append(el('h3','Señales registradas en el Bosque de las Cenizas'));
+  for(const observation of d.observations)panel.append(el('p',observation.signs));
+  travel.prepend(panel);
+ }
  const interior=v.travel.interior;
  if(interior){
   const panel=el('div');panel.className='entry';panel.id='inn-access';

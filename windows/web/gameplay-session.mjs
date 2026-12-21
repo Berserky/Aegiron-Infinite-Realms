@@ -9,6 +9,7 @@ import {plannedRoutine,knownFacts} from './character-life.mjs';
 import {visitorSocialBoundary} from './npc-autonomy.mjs';
 import {createContinuity,restoreContinuity,relationshipView} from './character-continuity.mjs';
 import {commodities,economicAccounts,villageMarket,routeMerchant,playerStartingCopper} from './world-economy.mjs';
+import {bestiary} from './world-nature.mjs';
 import {createEconomicSimulation,economicOpenDayView} from './economic-simulation.mjs';
 import {createFactionEvolution,factionEvolutionView} from './faction-evolution.mjs';
 import {factionProfiles} from './faction-membership.mjs';
@@ -21,7 +22,7 @@ const DAY=1440,MAX=unifiedWorldLimits.maxDays*DAY,MAX_ACTIONS=MAX/15;
 const locations=new Map(castCanon.locations.map(p=>[p.id,p]));
 const names=new Map(castIdentities.map(p=>[p.id,p]));
 const cast=new Map(castCanon.characters.map(p=>[p.id,p]));
-const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'inn-enter-v1':15,'inn-exit-v1':15,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'market-supply':15,'market-risk':15,'market-merchant':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
+const durations=Object.freeze({'wait-quarter':15,'wait-hour':60,'rest-time':480,'resolved-dialogue':15,'dialogue-choice':15,'inn-enter-v1':15,'inn-exit-v1':15,'forest-survey-v1':60,'resolved-social':15,'market-buy':15,'market-sell':15,'market-access':15,'market-supply':15,'market-risk':15,'market-merchant':15,'faction-apply':15,'faction-withdraw':15,'faction-resign':15});
 const encoder=new TextEncoder(),MAX_BYTES=500000;
 // Completed facts only. No trust numbers, free-text claims, or proof IDs accepted.
 const localMarkets=new Map(economicAccounts.filter(a=>a.kind==='market').map(a=>[a.placeId,a]));
@@ -40,6 +41,8 @@ function present(placeId,tick){
 const maela='npc:maela',vado='place:vado-albor';
 // One explicit, bidirectional candidate road. The editorial atlas remains immutable.
 const villa='place:valdoria-villa',forest='place:bosque-cenizas',road=connections.find(x=>x.id==='connection:val-villa-vado'),forestTrail=connections.find(x=>x.id==='connection:val-villa-bosque');
+const forestSigns=bestiary.filter(x=>x.habitatIds.includes(forest)&&x.encounterStatus==='planned'&&x.signs);
+if(!['creature:lobo-ceniza','creature:ciervo-bruma'].every(id=>forestSigns.some(x=>x.id===id)))fail('señales ecológicas canónicas incompletas');
 if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies'||!forestTrail||forestTrail.fromId!==villa||forestTrail.toId!==forest||forestTrail.kind!=='trail'||forestTrail.mode!=='foot'||!forestTrail.bidirectional||forestTrail.closedSeasons.length||forestTrail.requirements.length!==1||forestTrail.requirements[0]!=='supplies')fail('ruta canónica incompatible');
 function routeEdgesFrom(placeId){if(placeId===vado)return [{connection:road,toId:villa}];if(placeId===villa)return [{connection:road,toId:vado},{connection:forestTrail,toId:forest}];if(placeId===forest)return [{connection:forestTrail,toId:villa}];return [];}
 export const candidateTravelRoutes=freeze([road.id,forestTrail.id]);
@@ -283,7 +286,7 @@ function siraDuelRefused(history,relation){
  // previously versioned duel; old journals do not acquire a new rule retroactively.
  return history.some(x=>x.npcId===sira&&x.choiceId==='sira-threaten-v1')&&visitorSocialBoundary(relation);
 }
-function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false,riskStarted=false,merchantStarted=false){
+function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyStarted=false,riskStarted=false,merchantStarted=false,forestSurveyDone=false){
  if(a&&isAdventureAction(a.kind))return adventureMinutes(a);
  if(a?.kind==='inn-enter-v1'||a?.kind==='inn-exit-v1'){
   if(!exact(a,['kind'])||origin!==vado||(a.kind==='inn-enter-v1'?(placeId!==villa||innOpening(tick)<30):(placeId!==inn||MAX-tick<15)))fail('acceso o salida de la posada no disponible');
@@ -294,6 +297,11 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
   const route=origin===vado?routeFrom(placeId,a?.connectionId,a?.toId):null;
   if(!route||!exact(a,['kind','connectionId','toId'])||a.connectionId!==route.connectionId||a.toId!==route.toId)fail('ruta de viaje no autorizada');
   return route.minutes;
+ }
+ if(a?.kind==='forest-survey-v1'){
+  const route=routeFrom(forest,forestTrail.id,villa);
+  if(!exact(a,['kind'])||origin!==vado||placeId!==forest||forestSurveyDone||tick+60+route.minutes+route.returnMinutes>MAX)fail('inspección del bosque no disponible');
+  return 60;
  }
  if(!a||!Object.hasOwn(durations,a.kind))fail('acción inválida');
  if(a.kind==='resolved-dialogue'){
@@ -322,11 +330,11 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
 function replayFacts(s,expected){
  identity(expected);
  if(!exact(s,['version','canonId','canonVersion','campaignId','heroId','locationId','revision','actions'])||s.version!==1||s.canonId!==castCanon.canonId||s.canonVersion!==castCanon.canonVersion||s.campaignId!==expected.campaignId||s.heroId!==expected.heroId||!locations.has(s.locationId)||!Array.isArray(s.actions)||s.actions.length>MAX_ACTIONS||s.revision!==s.actions.length)fail('historial incompatible');
- let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],innVisits=[],perDay=new Map(),adventure=emptyAdventure();
+ let tick=0,placeId=s.locationId,villageActive=false,supplyStartTick=null,riskStartTick=null,merchantStartTick=null;const events=[],purchases=[],sales=[],provisions=[],marketArrivals=[],proceedings=[],dialogue=[],journeys=[],innVisits=[],discoveries=[],perDay=new Map(),adventure=emptyAdventure();
  for(const [i,a] of s.actions.entries()){
   const departure=tick;
   if(exclusiveAdventure(adventure)&&!isAdventureAction(a?.kind))fail("debes resolver el duelo o recuperarte antes de otra acción");
-  const minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
+  const minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null,s.actions.slice(0,i).some(x=>x.kind==='forest-survey-v1'));
   if(s.locationId===vado&&placeId===inn&&!innActionWithin(a.kind,minutes,innBudget(tick)))fail('debes reservar la salida de la posada antes del cierre');
   tick+=minutes;
   if(tick>MAX)fail('límite de simulación');
@@ -349,6 +357,10 @@ function replayFacts(s,expected){
     marketArrivals.push({tick,evidenceId:'verified:market-arrival:'+(i+1),payload:{heroId:s.heroId,fromId:placeId,toId:route.toId}});
    }
    placeId=route.toId;
+  }else if(a.kind==='forest-survey-v1'){
+   const returnRoute=routeFrom(forest,forestTrail.id,villa);
+   if(!hasSupplies(returnRoute.requiredSupplies,supplyStock(purchases,sales,provisions)))fail('provisiones insuficientes para salir del bosque');
+   discoveries.push({id:'discovery:bosque-cenizas-traces-v1',placeId:forest,tick,evidenceId:'verified:gameplay-action:'+(i+1),observations:forestSigns.map(x=>({creatureId:x.id,signs:x.signs}))});
   }else if(a.kind==='market-access'){
    marketArrivals.push({tick,evidenceId:'verified:gameplay-action:'+(i+1),payload:{heroId:s.heroId,fromId:vado,toId:villa}});
    villageActive=true;
@@ -386,7 +398,7 @@ function replayFacts(s,expected){
  const base=createFactionEvolution(s.campaignId,0,s.heroId);
  const institutionState={...base,revision:proceedings.length,events:proceedings.map((e,i)=>({id:'gameplay:institution:'+(i+1),seq:i+1,...e}))};
  if(proceedings.length)factionEvolutionView(institutionState,tick);
- return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,innVisits,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState,adventure};
+ return {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,journeys,innVisits,discoveries,events,purchases,sales,provisions,marketArrivals,proceedings,dialogue,continuity,institutionState,adventure};
 }
 function replay(s,expected){return replayFacts(s,expected).tick}
 function create(expected,locationId){
@@ -523,9 +535,10 @@ export function gameplayTravelView(s,expected){
  const facts=replayFacts(s,expected),edges=s.locationId===vado?routeEdgesFrom(facts.placeId):[];
  const stock=supplyStock(facts.purchases,facts.sales,facts.provisions),routes=[];
  for(const edge of edges){const route=routeFrom(facts.placeId,edge.connection.id,edge.toId),supplied=hasSupplies(route.requiredSupplies,stock),withinLimit=facts.tick+route.minutes+route.returnMinutes<=MAX;routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});}
- const inside=facts.placeId===inn,atVilla=facts.placeId===villa;
+ const inside=facts.placeId===inn,atVilla=facts.placeId===villa,atForest=facts.placeId===forest,forestReturn=atForest?routeFrom(forest,forestTrail.id,villa):null;
+ const forestSurvey=atForest?{available:!facts.discoveries.length&&hasSupplies(forestReturn.requiredSupplies,stock)&&facts.tick+60+forestReturn.minutes+forestReturn.returnMinutes<=MAX,minutes:60,discoveryId:'discovery:bosque-cenizas-traces-v1',reason:facts.discoveries.length?'already-recorded':!hasSupplies(forestReturn.requiredSupplies,stock)?'supplies':facts.tick+60+forestReturn.minutes+forestReturn.returnMinutes>MAX?'time-limit':null}:null;
  const interior=s.locationId===vado&&(inside||atVilla||facts.innVisits.length)?{id:inn,name:locations.get(inn).name,parentId:villa,parentName:locations.get(villa).name,inside,firstEnteredAt:facts.innVisits.find(x=>x.kind==='inn-enter-v1')?.arrivedAt??null,history:facts.innVisits.map(x=>({...x})),actionBudget:inside?innBudget(facts.tick):null,action:inside?{kind:'inn-exit-v1',minutes:15,available:MAX-facts.tick>=15}:atVilla?{kind:'inn-enter-v1',minutes:15,available:innOpening(facts.tick)>=30,reason:innOpening(facts.tick)>=30?null:'closed-or-insufficient-time'}:null}:null;
- return freeze({routes,history:facts.journeys.map(x=>({...x})),...(interior?{interior}:{})});
+ return freeze({routes,history:facts.journeys.map(x=>({...x})),discoveries:facts.discoveries.map(x=>({...x,observations:x.observations.map(y=>({...y}))})),...(forestSurvey?{forestSurvey}:{}),...(interior?{interior}:{})});
 }
 // Internal dialogue packet for a currently available individual, never a global player-facing feed.
 export function gameplaySocialContext(s,expected,npcId){
@@ -590,13 +603,13 @@ export async function commitGameplaySession(storage,expected,a,revision){
  // Validate the exact retry at the original time and never apply it twice.
  if(revision<s.revision){
   const previous={...s,revision,actions:s.actions.slice(0,revision)};
-  const facts=replayFacts(previous,expected);actionMinutes(a,facts.placeId,facts.tick,s.locationId,facts.villageActive,facts.supplyStartTick!==null,facts.riskStartTick!==null,facts.merchantStartTick!==null);
+  const facts=replayFacts(previous,expected);actionMinutes(a,facts.placeId,facts.tick,s.locationId,facts.villageActive,facts.supplyStartTick!==null,facts.riskStartTick!==null,facts.merchantStartTick!==null,facts.discoveries.length>0);
   return sameAction(s.actions[revision],a)?{status:'duplicate',session:s}:{status:'conflict'};
  }
  if(revision!==s.revision)return {status:'conflict'};
  // Reservation-only travel is a legacy replay operation, not a new command.
  if(a?.kind==='travel')fail('viaje histórico no autorizado para nuevas acciones');
- const {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null);
+ const {tick,placeId,villageActive,supplyStartTick,riskStartTick,merchantStartTick,discoveries}=replayFacts(s,expected),minutes=actionMinutes(a,placeId,tick,s.locationId,villageActive,supplyStartTick!==null,riskStartTick!==null,merchantStartTick!==null,discoveries.length>0);
  if(tick+minutes>MAX)return {status:'limit'};
  const n={...s,revision:revision+1,actions:[...s.actions,copy(a)]};
  // Validate the full derived world before committing the clock or journal.

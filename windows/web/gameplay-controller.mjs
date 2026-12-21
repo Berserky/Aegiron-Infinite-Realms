@@ -19,6 +19,7 @@ function project(s,identity,snapshot){
  if(access.canMerchant)options.push({kind:'market-merchant',minutes:15});
  const local=gameplayInstitutionView(s,identity),dialogue=gameplayDialogueView(s,identity),travel=gameplayTravelView(s,identity);
  const wallet=market?.wallet??(travel.routes.length||travel.interior?.inside?gameplayWalletView(s,identity):null);
+ if(travel.forestSurvey?.available)options.push({kind:'forest-survey-v1',minutes:travel.forestSurvey.minutes});
  if(travel.interior?.action?.available)options.push({kind:travel.interior.action.kind,minutes:travel.interior.action.minutes});
  for(const r of travel.routes)if(r.available)options.push({kind:'travel',connectionId:r.connectionId,toId:r.toId,minutes:r.minutes});
  options.push(...dialogue.options,...adventure.options);
@@ -45,7 +46,7 @@ function resolve(a,options){
   if(a.kind==='hero-create-v1'?validCanonicalHero(a):exact(a,['kind']))return {...a};
   return null;
  }
- if(['inn-enter-v1','inn-exit-v1'].includes(a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
+ if(['inn-enter-v1','inn-exit-v1','forest-survey-v1'].includes(a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
  if(time.some(([kind])=>kind===a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {kind:a.kind};
  if(['market-access','market-supply','market-risk','market-merchant'].includes(a.kind)&&exact(a,['kind'])&&options.some(o=>o.kind===a.kind))return {...a};
  if(a.kind==='travel'&&exact(a,['kind','connectionId','toId'])&&options.some(o=>o.kind==='travel'&&o.connectionId===a.connectionId&&o.toId===a.toId))return {...a,kind:'travel-funded'};

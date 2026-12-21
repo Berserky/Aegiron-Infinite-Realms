@@ -2251,6 +2251,19 @@ test('W08.5.19f route: Villa–Bosque–Villa–Vado is funded, persistent and w
  assert.equal(castCanon.routes.length,0);
 });
 
+test('W08.5.19g forest: canonical wildlife signs become a one-time persisted observation without spawning encounters',()=>{
+ const start=innJournalAt(600),atVilla=appendInn(start,{kind:'market-access'});
+ const funded=appendInn(atVilla,{kind:'market-buy',commodityId:'grain',quantity:11,maxUnitCopper:4},{kind:'market-buy',commodityId:'water',quantity:11,maxUnitCopper:5});
+ const atForest=appendInn(funded,{kind:'travel-funded',connectionId:'connection:val-villa-bosque',toId:'place:bosque-cenizas'});
+ const before=innTravel(atForest);assert.equal(before.forestSurvey.available,true);assert.equal(before.discoveries.length,0);
+ const surveyed=appendInn(atForest,{kind:'forest-survey-v1'}),after=innTravel(surveyed);
+ assert.equal(after.forestSurvey.available,false);assert.equal(after.forestSurvey.reason,'already-recorded');assert.equal(after.discoveries.length,1);
+ assert.equal(after.discoveries[0].id,'discovery:bosque-cenizas-traces-v1');assert.equal(after.discoveries[0].placeId,'place:bosque-cenizas');
+ assert.deepEqual(after.discoveries[0].observations.map(x=>x.creatureId),['creature:lobo-ceniza','creature:ciervo-bruma']);
+ assert.ok(after.discoveries[0].observations.every(x=>typeof x.signs==='string'&&x.signs.length>0));
+ assert.throws(()=>innTravel(appendInn(surveyed,{kind:'forest-survey-v1'})),/inspección del bosque no disponible/);
+ assert.equal(castCanon.routes.length,0);
+});
 test('W08.5.19d inn: canonical parent, opening windows, exit reservation, no teleportation, no free lodging or duplicate discovery',()=>{
  for(const [minute,available] of [[465,false],[480,true],[810,true],[825,false],[840,false],[1080,true],[1290,true],[1305,false],[1320,false]]){
   const s=innJournalAt(minute),v=innTravel(s);
