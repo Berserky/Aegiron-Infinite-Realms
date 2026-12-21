@@ -2245,7 +2245,7 @@ test('W08.5.19f route: Villa–Bosque–Villa–Vado is funded, persistent and w
  const atVado=appendInn(backToVilla,{kind:'travel-funded',connectionId:'connection:val-villa-vado',toId:'place:vado-albor'});
  const result=innTravel(atVado),journeys=result.history.slice(-3);
  assert.deepEqual(journeys.map(x=>[x.fromId,x.toId]),[['place:valdoria-villa','place:bosque-cenizas'],['place:bosque-cenizas','place:valdoria-villa'],['place:valdoria-villa','place:vado-albor']]);
- assert.equal(journeys.reduce((n,x)=>n+x.arrivedAt-x.departedAt,0),616*60);
+ assert.equal(journeys.reduce((n,x)=>n+x.arrivedAt-x.departedAt,0),498*60);assert.equal(result.history.reduce((n,x)=>n+x.arrivedAt-x.departedAt,0),616*60);
  assert.equal(result.routes.length,1);assert.equal(result.routes[0].connectionId,'connection:val-villa-vado');
  assert.ok(result.history.at(-1).arrivedAt<=32*1440);
  assert.equal(castCanon.routes.length,0);
