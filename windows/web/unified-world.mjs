@@ -12,7 +12,7 @@ const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Obj
 const clone=o=>JSON.parse(JSON.stringify(o));
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
-const DAY=1440,HOUR=60,MAX_DAYS=14;
+const DAY=1440,HOUR=60,MAX_DAYS=32;
 const keys=['schemaVersion','canonId','canonVersion','campaignId','heroId','startTick','revision','days'];
 export const unifiedWorldLimits=freeze({maxDays:MAX_DAYS,batchDays:3,hoursPerDay:24});
 export function emptyWorldDay(tick){return {tick,npcHours:[],economy:emptyEconomicDay(tick),institutions:[]}}

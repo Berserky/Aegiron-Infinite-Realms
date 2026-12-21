@@ -600,13 +600,18 @@ test('W07.4 deterministic replay and atomic batches reject stale revisions, skip
  assert.throws(()=>esStep(s,[frames[0],{...frames[1],productionFactors:[{regionId:'region:val',percent:101}]}]));
  assert.throws(()=>esStep(s,esDays(0,8)));assert.equal(s.revision,0);assert.ok(Object.isFrozen(a.frames[0]));
 });
+test('W08.5 economic replay accepts the shared 32-day limit and rejects day 33',()=>{
+ let s=esStart();for(let i=0;i<32;i++)s=esStep(s,[emptyEconomicDay((i+1)*1440)]);
+ assert.equal(s.revision,32);assert.equal(economicSimulationView(s).tick,32*1440);
+ assert.throws(()=>esStep(s,[emptyEconomicDay(33*1440)]),/límite/);
+});
 
 import {createUnifiedWorld,emptyWorldDay,advanceUnifiedWorld,restoreUnifiedWorld,unifiedWorldView,unifiedWorldLimits} from './unified-world.mjs';
 const uwStart=()=>createUnifiedWorld('campaign:unified','hero:berserky');
 const uwStep=(s,days)=>advanceUnifiedWorld(s,days,s.revision);
 test('W08.1 one campaign starts with four NPCs, six economies and nineteen institutions',()=>{
  const s=uwStart(),v=unifiedWorldView(s);assert.equal(v.tick,0);assert.equal(v.living.people.length,4);assert.equal(v.economy.markets.economy.accounts.length,12);assert.equal(v.institutions.institutions.length,19);
- assert.equal(v.campaignId,s.campaignId);assert.equal(v.heroId,s.heroId);assert.equal(unifiedWorldLimits.maxDays,14);
+ assert.equal(v.campaignId,s.campaignId);assert.equal(v.heroId,s.heroId);assert.equal(unifiedWorldLimits.maxDays,32);
 });
 test('W08.1 one day advances all three clocks and leaves the previous snapshot untouched',()=>{
  const s=uwStart(),n=uwStep(s,[emptyWorldDay(1440)]),v=unifiedWorldView(n);
@@ -832,13 +837,17 @@ test('W08.5 optimistic write failures do not advance the persistent clock',async
  }
  assert.equal(await storage.read(),raw);assert.equal((await readGameplayWorld(storage,usIdentity)).world.revision,0);
 });
-test('W08.5 world-day limit does not replace or extend existing journal',async()=>{
+test('W08.5 32-day horizon preserves legacy journals and rejects day 33 atomically',async()=>{
  const storage=usStorage(),s=uwStart();let state=s;
- for(let i=0;i<14;i++)state=advanceUnifiedWorld(state,[emptyWorldDay((i+1)*1440)],i);
+ for(let i=0;i<32;i++)state=advanceUnifiedWorld(state,[emptyWorldDay((i+1)*1440)],i);
+ assert.equal(state.revision,32);assert.equal(unifiedWorldView(state).tick,32*1440);
+ assert.equal(restoreUnifiedWorld(structuredClone({...s,revision:14,days:Array.from({length:14},(_,i)=>emptyWorldDay((i+1)*1440))})).revision,14);
+ assert.equal(32*24-(118+190+190+118),152); // 616 h round trip + 152 h playable margin.
+ assert.throws(()=>advanceUnifiedWorld(state,[emptyWorldDay(33*1440)],32),/límite/);
  await initializeUnifiedStorage(storage,state,usIdentity);
  const raw=await storage.read();
  assert.equal(gameplayScene(state,'place:valdoria-villa').canAdvanceDay,false);
- assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:14})).status,'limit');
+ assert.equal((await executeGameplayWorldAction(storage,usIdentity,{kind:'wait-day',expectedRevision:32})).status,'limit');
  assert.equal(await storage.read(),raw);
 });
 

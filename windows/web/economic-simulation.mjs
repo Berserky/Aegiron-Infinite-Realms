@@ -10,7 +10,7 @@ const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Obj
 const clone=o=>JSON.parse(JSON.stringify(o));
 const exact=(o,k)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
 const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
-const DAY=1440,MAX_DAYS=14;
+const DAY=1440,MAX_DAYS=32;
 export const regionalEconomyProfiles=freeze([
  {regionId:'region:val',production:{grain:24,wood:8},needs:{grain:6,water:3}},
  {regionId:'region:khar',production:{metal:12},needs:{grain:5,water:3}},
