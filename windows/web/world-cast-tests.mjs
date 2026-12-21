@@ -1206,7 +1206,7 @@ test('W08.5 scenario: only an explicit canonical local start is allowed, without
  const raw=await storage.read(),v=await candidateView(storage);
  assert.equal(v.mode,'canonical-candidate');assert.equal(v.scene.location.id,localMarketPlace);
  assert.equal(v.scene.location.availability,'planned');assert.equal(v.scene.playable,false);
- assert.deepEqual(v.scenario.routes,['connection:val-villa-vado']);assert.equal(v.travel.routes[0].available,false);assert.equal(v.scenario.status,'candidate');
+ assert.deepEqual(v.scenario.routes,['connection:val-villa-vado','connection:val-villa-bosque']);assert.equal(v.travel.routes[0].available,false);assert.equal(v.scenario.status,'candidate');
  assert.ok(v.options.some(o=>o.kind==='market-buy'));
  assert.equal((await startCanonicalScenario(storage,usIdentity,canonicalScenario.id)).status,'occupied');
  assert.equal(await storage.read(),raw);
@@ -1540,7 +1540,7 @@ test('W08.5 sales: day ordering survives world closure and a sale cannot count a
 });
 
  // W08.5 increment 13: one candidate road, no atlas-wide activation or new save schema.
-const travelIntent=toId=>({kind:'travel',connectionId:'connection:val-villa-vado',toId});
+const travelIntent=(toId,connectionId='connection:val-villa-vado')=>({kind:'travel',connectionId,toId});
 const travelVilla='place:valdoria-villa';
 async function provisionTravel(s){
  const initial=await candidateView(s),r=initial.travel.routes[0];
@@ -2226,6 +2226,31 @@ function innJournalAt(minute){
 }
 const innTravel=s=>gameplayTravelView(s,innId);
 const innDialogue=s=>gameplayDialogueView(s,innId);
+test('W08.5.19f route: Villa–Bosque–Villa–Vado is funded, persistent and within the shared horizon',()=>{
+ const start=innJournalAt(600);
+ const inVilla=appendInn(start,{kind:'market-access'});
+ const fundedAtVilla=appendInn(inVilla,
+  {kind:'market-buy',commodityId:'grain',quantity:11,maxUnitCopper:4},
+  {kind:'market-buy',commodityId:'water',quantity:11,maxUnitCopper:5});
+ const outbound=innTravel(fundedAtVilla);
+ assert.deepEqual(outbound.routes.map(x=>x.connectionId),['connection:val-villa-vado','connection:val-villa-bosque']);
+ const forestRoute=outbound.routes[1];assert.equal(forestRoute.minutes,190*60);assert.equal(forestRoute.returnMinutes,308*60);
+ assert.deepEqual(forestRoute.requiredSupplies,{grain:11,water:11});assert.equal(forestRoute.available,true);
+ assert.throws(()=>innTravel(appendInn(fundedAtVilla,{kind:'travel-funded',connectionId:'connection:val-villa-bosque',toId:'place:puerto-sauce'})),/ruta de viaje no autorizada/);
+ const atForest=appendInn(fundedAtVilla,{kind:'travel-funded',connectionId:'connection:val-villa-bosque',toId:'place:bosque-cenizas'});
+ assert.equal(innTravel(atForest).routes[0].connectionId,'connection:val-villa-bosque');
+ assert.equal(innTravel(atForest).routes[0].requiredSupplies.grain,7);
+ const backToVilla=appendInn(atForest,{kind:'travel-funded',connectionId:'connection:val-villa-bosque',toId:'place:valdoria-villa'});
+ assert.equal(innTravel(backToVilla).routes[0].connectionId,'connection:val-villa-vado');
+ const atVado=appendInn(backToVilla,{kind:'travel-funded',connectionId:'connection:val-villa-vado',toId:'place:vado-albor'});
+ const result=innTravel(atVado),journeys=result.history.slice(-3);
+ assert.deepEqual(journeys.map(x=>[x.fromId,x.toId]),[['place:valdoria-villa','place:bosque-cenizas'],['place:bosque-cenizas','place:valdoria-villa'],['place:valdoria-villa','place:vado-albor']]);
+ assert.equal(journeys.reduce((n,x)=>n+x.arrivedAt-x.departedAt,0),616*60);
+ assert.equal(result.routes.length,1);assert.equal(result.routes[0].connectionId,'connection:val-villa-vado');
+ assert.ok(result.history.at(-1).arrivedAt<=32*1440);
+ assert.equal(castCanon.routes.length,0);
+});
+
 test('W08.5.19d inn: canonical parent, opening windows, exit reservation, no teleportation, no free lodging or duplicate discovery',()=>{
  for(const [minute,available] of [[465,false],[480,true],[810,true],[825,false],[840,false],[1080,true],[1290,true],[1305,false],[1320,false]]){
   const s=innJournalAt(minute),v=innTravel(s);

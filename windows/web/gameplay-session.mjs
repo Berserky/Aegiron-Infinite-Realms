@@ -39,9 +39,10 @@ function present(placeId,tick){
 // Editorial repertoire v1: immutable, replayable intentions, not player-provided outcomes.
 const maela='npc:maela',vado='place:vado-albor';
 // One explicit, bidirectional candidate road. The editorial atlas remains immutable.
-const villa='place:valdoria-villa',road=connections.find(x=>x.id==='connection:val-villa-vado');
-if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies')fail('ruta canónica incompatible');
-export const candidateTravelRoutes=freeze([road.id]);
+const villa='place:valdoria-villa',forest='place:bosque-cenizas',road=connections.find(x=>x.id==='connection:val-villa-vado'),forestTrail=connections.find(x=>x.id==='connection:val-villa-bosque');
+if(!road||road.fromId!==villa||road.toId!==vado||road.kind!=='road'||road.mode!=='foot'||!road.bidirectional||road.closedSeasons.length||road.requirements.length!==1||road.requirements[0]!=='supplies'||!forestTrail||forestTrail.fromId!==villa||forestTrail.toId!==forest||forestTrail.kind!=='trail'||forestTrail.mode!=='foot'||!forestTrail.bidirectional||forestTrail.closedSeasons.length||forestTrail.requirements.length!==1||forestTrail.requirements[0]!=='supplies')fail('ruta canónica incompatible');
+function routeEdgesFrom(placeId){if(placeId===vado)return [{connection:road,toId:villa}];if(placeId===villa)return [{connection:road,toId:vado},{connection:forestTrail,toId:forest}];if(placeId===forest)return [{connection:forestTrail,toId:villa}];return [];}
+export const candidateTravelRoutes=freeze([road.id,forestTrail.id]);
 // W08.5.19d: only the ratified parent/interior pair is activated locally.
 // Atlas availability stays planned; no surface connection or global access invented.
 const inn='place:ultima-lumbre',elian='npc:elian';
@@ -56,14 +57,13 @@ function innBudget(tick){return Math.max(0,innOpening(tick)-15)}
 export function innActionWithin(kind,minutes,budget){
  return kind==='inn-exit-v1'||(['wait-quarter','wait-hour','dialogue-choice','hero-create-v1'].includes(kind)&&minutes<=budget);
 }
-function routeFrom(placeId){
- if(placeId!==vado&&placeId!==villa)return null;
- const toId=placeId===vado?villa:vado,minutes=(placeId===vado?road.reverseHours:road.durationHours)*60;
- // Bulk sacks/barrels provision two calendar days in the new candidate rule.
- const units=Math.ceil(minutes/(2*DAY)),reverseMinutes=(placeId===vado?road.durationHours:road.reverseHours)*60;
- const reserve=placeId===vado?Math.ceil(reverseMinutes/(2*DAY)):0;
- return {connectionId:road.id,fromId:placeId,toId,destination:locations.get(toId).name,mode:road.mode,distanceKm:road.distanceKm,minutes,supplies:{grain:units,water:units},requiredSupplies:{grain:units+reserve,water:units+reserve},returnReserve:{grain:reserve,water:reserve},returnMinutes:placeId===vado?reverseMinutes:0,costCopper:0};
-
+function routeFrom(placeId,connectionId,toId){
+ const edge=routeEdgesFrom(placeId).find(x=>x.connection.id===connectionId&&x.toId===toId);if(!edge)return null;
+ const {connection,toId:destinationId}=edge,minutes=(connection.fromId===placeId?connection.durationHours:connection.reverseHours)*60;
+ // Provision two calendar days per bulk sack/barrel. Reserve enough to reach Vado again.
+ let returnMinutes=0;if(placeId===vado)returnMinutes=road.durationHours*60;else if(placeId===villa&&destinationId===forest)returnMinutes=forestTrail.reverseHours*60+road.durationHours*60;else if(placeId===forest)returnMinutes=road.durationHours*60;
+ const units=Math.ceil(minutes/(2*DAY)),reserve=Math.ceil(returnMinutes/(2*DAY));
+ return {connectionId:connection.id,fromId:placeId,toId:destinationId,destination:locations.get(destinationId).name,mode:connection.mode,distanceKm:connection.distanceKm,minutes,supplies:{grain:units,water:units},requiredSupplies:{grain:units+reserve,water:units+reserve},returnReserve:{grain:reserve,water:reserve},returnMinutes,costCopper:0};
 }
 function supplyStock(purchases,sales,provisions=[]){
  const stock={grain:0,water:0};
@@ -291,7 +291,7 @@ function actionMinutes(a,placeId,tick,origin=placeId,villageActive=false,supplyS
  }
  const marketAllowed=localMarkets.has(placeId)||(villageActive&&placeId===villa);
  if(a?.kind==='travel'||a?.kind==='travel-funded'){
-  const route=origin===vado?routeFrom(placeId):null;
+  const route=origin===vado?routeFrom(placeId,a?.connectionId,a?.toId):null;
   if(!route||!exact(a,['kind','connectionId','toId'])||a.connectionId!==route.connectionId||a.toId!==route.toId)fail('ruta de viaje no autorizada');
   return route.minutes;
  }
@@ -337,7 +337,7 @@ function replayFacts(s,expected){
    const target=a.kind==='inn-enter-v1'?inn:villa;
    innVisits.push({kind:a.kind,fromId:placeId,toId:target,departedAt:departure,arrivedAt:tick});placeId=target;
   }else if(a.kind==='travel'||a.kind==='travel-funded'){
-   const route=routeFrom(placeId),funded=a.kind==='travel-funded';
+   const route=routeFrom(placeId,a.connectionId,a.toId),funded=a.kind==='travel-funded';
    const legacyUnits=Math.ceil(route.minutes/DAY),required=funded?route.requiredSupplies:{grain:legacyUnits,water:legacyUnits};
    // Old journal actions retain their historical reservation-only semantics.
    if(!hasSupplies(required,supplyStock(purchases,sales,provisions)))fail('provisiones insuficientes');
@@ -520,12 +520,9 @@ export function gameplayDialogueView(s,expected){
  return freeze({options,history:history.map(({recordId,topic,...x})=>({...x,npcName:cast.get(x.npcId).name})),commitments});
 }
 export function gameplayTravelView(s,expected){
- const facts=replayFacts(s,expected),route=s.locationId===vado?routeFrom(facts.placeId):null;
+ const facts=replayFacts(s,expected),edges=s.locationId===vado?routeEdgesFrom(facts.placeId):[];
  const stock=supplyStock(facts.purchases,facts.sales,facts.provisions),routes=[];
- if(route){
-  const supplied=hasSupplies(route.requiredSupplies,stock),withinLimit=facts.tick+route.minutes+route.returnMinutes<=MAX;
-  routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});
- }
+ for(const edge of edges){const route=routeFrom(facts.placeId,edge.connection.id,edge.toId),supplied=hasSupplies(route.requiredSupplies,stock),withinLimit=facts.tick+route.minutes+route.returnMinutes<=MAX;routes.push({...route,available:supplied&&withinLimit,reason:!withinLimit?'time-limit':!supplied?'supplies':null});}
  const inside=facts.placeId===inn,atVilla=facts.placeId===villa;
  const interior=s.locationId===vado&&(inside||atVilla||facts.innVisits.length)?{id:inn,name:locations.get(inn).name,parentId:villa,parentName:locations.get(villa).name,inside,firstEnteredAt:facts.innVisits.find(x=>x.kind==='inn-enter-v1')?.arrivedAt??null,history:facts.innVisits.map(x=>({...x})),actionBudget:inside?innBudget(facts.tick):null,action:inside?{kind:'inn-exit-v1',minutes:15,available:MAX-facts.tick>=15}:atVilla?{kind:'inn-enter-v1',minutes:15,available:innOpening(facts.tick)>=30,reason:innOpening(facts.tick)>=30?null:'closed-or-insufficient-time'}:null}:null;
  return freeze({routes,history:facts.journeys.map(x=>({...x})),...(interior?{interior}:{})});
